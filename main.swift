@@ -31,7 +31,7 @@ func mediaKey(_ key: Int) {
 
 func logo(_ s: CGFloat) -> NSImage {
     NSImage(size: NSSize(width: s, height: s), flipped: false) { r in
-        NSColor.systemBlue.setFill()
+        NSColor(red: 0, green: 45.0/255, blue: 114.0/255, alpha: 1).setFill()
         NSBezierPath(roundedRect: r, xRadius: s * 0.28, yRadius: s * 0.28).fill()
         let a: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: s * 0.68, weight: .heavy),
                                                 .foregroundColor: NSColor.white]
