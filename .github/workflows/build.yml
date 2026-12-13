@@ -1,0 +1,27 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p Ada.app/Contents/MacOS
+          swiftc -O -target arm64-apple-macos14 main.swift -o Ada.app/Contents/MacOS/Ada
+          cat > Ada.app/Contents/Info.plist <<'P'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>Ada</string>
+          <key>CFBundleIdentifier</key><string>com.sonmez.ada</string>
+          <key>CFBundleName</key><string>Ada</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>LSUIElement</key><true/>
+          <key>NSAppleEventsUsageDescription</key><string>Çalan şarkıyı göstermek için</string>
+          </dict></plist>
+          P
+          codesign --force -s - Ada.app
+          ditto -c -k --keepParent Ada.app Ada.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ada
+          path: Ada.zip
