@@ -18,10 +18,12 @@ jobs:
           <?xml version="1.0" encoding="UTF-8"?>
           <plist version="1.0"><dict>
           <key>CFBundleExecutable</key><string>VTools</string>
-          <key>CFBundleIdentifier</key><string>com.sonmez.vtools</string>
+          <key>CFBundleIdentifier</key><string>com.vefaciftci.vtools</string>
           <key>CFBundleName</key><string>VTools</string>
           <key>CFBundlePackageType</key><string>APPL</string>
           <key>LSUIElement</key><true/>
+          <key>RepoURL</key><string>${{ github.server_url }}/${{ github.repository }}</string>
+          <key>NSCalendarsFullAccessUsageDescription</key><string>Etkinlikleri adada göstermek için</string>
           <key>CFBundleIconFile</key><string>AppIcon</string>
           <key>NSAppleEventsUsageDescription</key><string>Çalan şarkıyı göstermek için</string>
           </dict></plist>
