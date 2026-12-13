@@ -341,7 +341,7 @@ func updateStats() {
 }
 
 // Çubukların rengi kapağın ortalama renginden gelir
-func tint(_ img: NSImage?) -> Color {
+func coverColor(_ img: NSImage?) -> Color {
     guard let data = img?.tiffRepresentation, let src = NSBitmapImageRep(data: data),
           let one = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1, pixelsHigh: 1, bitsPerSample: 8,
               samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
@@ -393,7 +393,7 @@ struct Island: View {
                     if l.title != nil { cover.frame(width: 24, height: 24).cornerRadius(6) }
                     Spacer()
                     if let e = l.timerEnd { left(e).font(.system(size: 11)).frame(width: 40) }
-                    else { Wave(color: tint(l.cover)) }
+                    else { Wave(color: coverColor(l.cover)) }
                 }
             }
             .padding(.horizontal, 12)
