@@ -361,6 +361,7 @@ struct SettingsView: View {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 80, height: 80)
                 Text("VTools").font(.title.bold())
                 Text("Developer: Vefa Çiftçi")
+                Link("github.com/QUQAAS", destination: URL(string: "https://github.com/QUQAAS/")!)
                 if let r = Bundle.main.object(forInfoDictionaryKey: "RepoURL") as? String, let u = URL(string: r) {
                     Link("GitHub Repository", destination: u)
                 }
