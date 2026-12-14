@@ -505,18 +505,19 @@ func topSwipe(_ pts: [CGPoint]) {
     guard pts.count == 1, let p = pts.first else { topStart = nil; topDone = false; return }
     let act = prefs.act("top")
     if fingers.isEmpty {
-        topStart = (topHit(p) && p.y > 0.85 && act != "none") ? p : nil
+        topStart = (p.y > 0.75 && act != "none") ? p : nil
         topTime = Date(); topDone = false
         return
     }
     guard let s = topStart, !topDone else { return }
-    if abs(p.y - s.y) > 0.1 { topStart = nil; return }
+    if abs(p.y - s.y) > 0.2 { topStart = nil; return }
     let dx = p.x - s.x
     if act == "songswipe" {
-        guard abs(dx) > 0.25, Date().timeIntervalSince(topTime) < 0.45,
+        guard abs(dx) > 0.18, abs(dx) > abs(p.y - s.y) * 2, Date().timeIntervalSince(topTime) < 0.9,
               !CGEventSource.buttonState(.combinedSessionState, button: .left) else { return }
         topDone = true
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        model.show(dx > 0 ? "⏭" : "⏮")
         control(dx > 0 ? "next track" : "previous track", dx > 0 ? 17 : 18)
     } else {
         guard abs(dx) > prefs.step else { return }
@@ -1405,7 +1406,7 @@ struct Island: View {
     }
     func chip(_ t: String, _ a: @escaping () -> Void) -> some View {
         Button(action: a) {
-            Text(t).font(.system(size: 11, weight: .medium))
+            Text(t).font(.system(size: 11, weight: .medium)).lineLimit(1).fixedSize()
                 .padding(.horizontal, 9).padding(.vertical, 3)
                 .background(Capsule().fill(Color.white.opacity(0.14)))
         }.buttonStyle(.plain)
@@ -1472,6 +1473,7 @@ struct Island: View {
                 }
             }
             .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity)
             .frame(height: notchH)
             .overlay { if m.hover && m.message == nil { header } }
             if peeking, let t = m.peek {
