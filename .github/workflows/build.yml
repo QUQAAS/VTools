@@ -32,7 +32,7 @@ jobs:
           <key>NSAppleEventsUsageDescription</key><string>To show the song that is playing</string>
           </dict></plist>
           P
-          codesign --force -s - VTools.app
+          codesign --force --deep -s - -r='designated => identifier "com.vefaciftci.vtools"' VTools.app
           ditto -c -k --keepParent VTools.app VTools.zip
       - uses: actions/upload-artifact@v4
         with:
