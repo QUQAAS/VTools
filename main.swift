@@ -10,6 +10,7 @@ final class Model: ObservableObject {
     @Published var message: String? = nil
     @Published var peek: String? = nil
     var peekEnd: DispatchWorkItem?
+    var islandSize = CGSize.zero   // ekranda görünen siyah alanın boyutu
     func showPeek(_ t: String) {
         peekEnd?.cancel()
         peek = t
@@ -286,7 +287,7 @@ let strings: [String: [String]] = [
     "bottomStrip": ["Bottom strip", "Alt şerit", "Franja inferior", "Bande inférieure", "Unterer Streifen", "Faixa inferior", "Нижняя полоса", "الشريط السفلي", "底部区域", "下部ストリップ", "निचली पट्टी"],
     "songPeek": ["Show song name when it changes", "Şarkı değişince adını göster", "Mostrar el nombre al cambiar de canción", "Afficher le titre au changement de chanson", "Titel bei Liedwechsel anzeigen", "Mostrar o nome ao mudar de música", "Показывать название при смене трека", "إظهار اسم الأغنية عند تغييرها", "切歌时显示歌名", "曲が変わったら曲名を表示", "गाना बदलने पर नाम दिखाएँ"],
     "kbdSens": ["Keyboard light sensitivity", "Klavye ışığı hassasiyeti", "Sensibilidad de la luz del teclado", "Sensibilité du rétroéclairage", "Empfindlichkeit Tastaturlicht", "Sensibilidade da luz do teclado", "Чувствительность подсветки", "حساسية إضاءة لوحة المفاتيح", "键盘背光灵敏度", "キーボードライトの感度", "कीबोर्ड लाइट संवेदनशीलता"],
-    "general": ["General", "Genel"], "holdPress": ["Triple click", "3 kez tıkla"], "addEvent": ["Add event", "Etkinlik ekle"], "eventTitle": ["Title", "Başlık"],
+    "general": ["General", "Genel"], "holdPress": ["Triple tap", "3 kez dokun"], "addEvent": ["Add event", "Etkinlik ekle"], "eventTitle": ["Title", "Başlık"],
     "date": ["Date", "Tarih"], "save": ["Save", "Kaydet"],
     "volUp": ["Volume up", "Sesi artır", "Subir volumen", "Volume +", "Lauter", "Aumentar volume", "Громче", "رفع الصوت", "调高音量", "音量を上げる", "आवाज़ बढ़ाएँ"],
     "volDown": ["Volume down", "Sesi azalt", "Bajar volumen", "Volume −", "Leiser", "Diminuir volume", "Тише", "خفض الصوت", "调低音量", "音量を下げる", "आवाज़ घटाएँ"],
@@ -542,11 +543,42 @@ func topSwipe(_ pts: [CGPoint]) {
     }
 }
 
+// Üst ortaya art arda 3 dokunuş (bastırmadan): durdur / devam ettir
+var tapStart: (time: Date, point: CGPoint)? = nil
+var topTaps = 0
+var lastTopTap = Date.distantPast
+func topTripleTap(_ pts: [CGPoint]) {
+    if pts.count == 1 {
+        let p = pts[0]
+        if fingers.isEmpty {
+            if topHit(p) && abs(p.x - 0.5) < 0.18 { tapStart = (Date(), p) }
+            else { tapStart = nil; topTaps = 0 }
+        } else if let s = tapStart, hypot(p.x - s.point.x, p.y - s.point.y) > 0.05 {
+            tapStart = nil; topTaps = 0
+        }
+        // bastırıp tıklama dokunuş sayılmaz
+        if CGEventSource.buttonState(.combinedSessionState, button: .left) { tapStart = nil; topTaps = 0 }
+    } else if pts.count > 1 {
+        tapStart = nil; topTaps = 0
+    } else if let s = tapStart {
+        tapStart = nil
+        guard Date().timeIntervalSince(s.time) < 0.3, prefs.act("top_h") != "none" else { topTaps = 0; return }
+        topTaps = Date().timeIntervalSince(lastTopTap) < 0.6 ? topTaps + 1 : 1
+        lastTopTap = Date()
+        if topTaps == 3 {
+            topTaps = 0
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+            run("top_h")
+        }
+    }
+}
+
 func touched(_ pts: [CGPoint]) {
     cornerTap(pts)
     fourFingers(pts)
     edgeSwipe(pts)
     topSwipe(pts)
+    topTripleTap(pts)
     fingers = pts
 }
 
@@ -952,8 +984,6 @@ func restartTrackpad() {
     startTrackpad()
 }
 
-var topClicks = 0
-var topClickTime = Date.distantPast
 let onClick: CGEventTapCallBack = { _, type, event, _ in
     let pass = Unmanaged.passUnretained(event)
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
@@ -970,21 +1000,6 @@ let onClick: CGEventTapCallBack = { _, type, event, _ in
         swallowUp = true
         DispatchQueue.main.async { run(z + "_h") }
         return nil
-    }
-    // üst ortada art arda 3 tık: durdur / devam ettir (tıklar yine normal çalışır)
-    if type == .leftMouseDown {
-        if fingers.count == 1 && topHit(fingers[0]) && abs(fingers[0].x - 0.5) < 0.18 && prefs.act("top_h") != "none" {
-            let now = Date()
-            topClicks = now.timeIntervalSince(topClickTime) < 0.5 ? topClicks + 1 : 1
-            topClickTime = now
-            if topClicks == 3 {
-                topClicks = 0
-                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                DispatchQueue.main.async { run("top_h") }
-            }
-        } else {
-            topClicks = 0
-        }
     }
     if swallowUp && type == .leftMouseUp { swallowUp = false; return nil }
     if middleDown {
@@ -1513,7 +1528,11 @@ struct Island: View {
         .padding(.horizontal, 8)
         .background(Color.black)
         .clipShape(NotchShape(radius: open ? 26 : 12))
-        .onHover { h in if h && !m.hover { select(Date()) }; m.hover = h }
+        .background(GeometryReader { g in
+            Color.clear
+                .onAppear { model.islandSize = g.size }
+                .onChange(of: g.size) { model.islandSize = $0 }
+        })
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(.spring(response: 0.35, dampingFraction: 0.75), value: w)
         .animation(.spring(response: 0.35, dampingFraction: 0.75), value: peeking)
@@ -1600,6 +1619,22 @@ NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenPar
     guard let sc = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.screens.first else { return }
     panel.setFrameOrigin(CGPoint(x: sc.frame.midX - size.width / 2, y: sc.frame.maxY - size.height))
 }
+// Çentik yalnızca imleç gerçekten üstünde kısa süre durunca açılır, ayrılınca kapanır
+var hoverSince: Date? = nil
+let hoverTimer = Timer(timeInterval: 0.05, repeats: true) { _ in
+    let s = model.islandSize
+    let w = max(s.width - 16, 0)   // yanlardaki 8'er puntoluk kavis hariç
+    let area = CGRect(x: panel.frame.midX - w / 2, y: panel.frame.maxY - s.height, width: w, height: s.height + 2)
+    let inside = area.contains(NSEvent.mouseLocation)
+    // durum zaten doğruysa ya da fare tuşu basılıysa (sürükleme) dokunma
+    if inside == model.hover || NSEvent.pressedMouseButtons != 0 { hoverSince = nil; return }
+    guard let t = hoverSince else { hoverSince = Date(); return }
+    if Date().timeIntervalSince(t) < (inside ? 0.2 : 0.15) { return }
+    hoverSince = nil
+    if inside { select(Date()) }
+    model.hover = inside
+}
+RunLoop.main.add(hoverTimer, forMode: .common)
 store.requestFullAccessToEvents { ok, _ in DispatchQueue.main.async { if ok { updateCalendar() } } }
 Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in updateCalendar() }
 app.run()
