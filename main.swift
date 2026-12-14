@@ -286,7 +286,7 @@ let strings: [String: [String]] = [
     "bottomStrip": ["Bottom strip", "Alt şerit", "Franja inferior", "Bande inférieure", "Unterer Streifen", "Faixa inferior", "Нижняя полоса", "الشريط السفلي", "底部区域", "下部ストリップ", "निचली पट्टी"],
     "songPeek": ["Show song name when it changes", "Şarkı değişince adını göster", "Mostrar el nombre al cambiar de canción", "Afficher le titre au changement de chanson", "Titel bei Liedwechsel anzeigen", "Mostrar o nome ao mudar de música", "Показывать название при смене трека", "إظهار اسم الأغنية عند تغييرها", "切歌时显示歌名", "曲が変わったら曲名を表示", "गाना बदलने पर नाम दिखाएँ"],
     "kbdSens": ["Keyboard light sensitivity", "Klavye ışığı hassasiyeti", "Sensibilidad de la luz del teclado", "Sensibilité du rétroéclairage", "Empfindlichkeit Tastaturlicht", "Sensibilidade da luz do teclado", "Чувствительность подсветки", "حساسية إضاءة لوحة المفاتيح", "键盘背光灵敏度", "キーボードライトの感度", "कीबोर्ड लाइट संवेदनशीलता"],
-    "general": ["General", "Genel"], "addEvent": ["Add event", "Etkinlik ekle"], "eventTitle": ["Title", "Başlık"],
+    "general": ["General", "Genel"], "holdPress": ["Press and hold", "Basılı tut"], "addEvent": ["Add event", "Etkinlik ekle"], "eventTitle": ["Title", "Başlık"],
     "date": ["Date", "Tarih"], "save": ["Save", "Kaydet"],
     "volUp": ["Volume up", "Sesi artır", "Subir volumen", "Volume +", "Lauter", "Aumentar volume", "Громче", "رفع الصوت", "调高音量", "音量を上げる", "आवाज़ बढ़ाएँ"],
     "volDown": ["Volume down", "Sesi azalt", "Bajar volumen", "Volume −", "Leiser", "Diminuir volume", "Тише", "خفض الصوت", "调低音量", "音量を下げる", "आवाज़ घटाएँ"],
@@ -505,15 +505,16 @@ func topSwipe(_ pts: [CGPoint]) {
     guard pts.count == 1, let p = pts.first else { topStart = nil; topDone = false; return }
     let act = prefs.act("top")
     if fingers.isEmpty {
-        topStart = (topHit(p) && act != "none") ? p : nil
+        topStart = (topHit(p) && p.y > 0.85 && act != "none") ? p : nil
         topTime = Date(); topDone = false
         return
     }
     guard let s = topStart, !topDone else { return }
-    if abs(p.y - s.y) > 0.22 { topStart = nil; return }
+    if abs(p.y - s.y) > 0.1 { topStart = nil; return }
     let dx = p.x - s.x
     if act == "songswipe" {
-        guard abs(dx) > 0.14, Date().timeIntervalSince(topTime) < 1.0 else { return }
+        guard abs(dx) > 0.25, Date().timeIntervalSince(topTime) < 0.45,
+              !CGEventSource.buttonState(.combinedSessionState, button: .left) else { return }
         topDone = true
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
         control(dx > 0 ? "next track" : "previous track", dx > 0 ? 17 : 18)
@@ -760,7 +761,7 @@ struct TrackpadEditor: View {
                     Text(title(sel)).font(.system(size: 15, weight: .bold))
                     if isSwipe {
                         ZonePicker(zone: sel, title: T("swipeAction"))
-                        if sel == "top" { ZonePicker(zone: "top_h", title: T("hard")) }
+                        if sel == "top" { ZonePicker(zone: "top_h", title: T("holdPress")) }
                     } else {
                         ZonePicker(zone: sel, title: T("soft"))
                         ZonePicker(zone: sel + "_h", title: T("hard"))
@@ -934,6 +935,7 @@ func restartTrackpad() {
     startTrackpad()
 }
 
+var holdWork: DispatchWorkItem?
 let onClick: CGEventTapCallBack = { _, type, event, _ in
     let pass = Unmanaged.passUnretained(event)
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
@@ -951,15 +953,21 @@ let onClick: CGEventTapCallBack = { _, type, event, _ in
         DispatchQueue.main.async { run(z + "_h") }
         return nil
     }
-    if type == .leftMouseDown && fingers.count == 1 && topHit(fingers[0]) && abs(fingers[0].x - 0.5) < 0.18 {
-        let a = prefs.act("top_h")
-        // yüklü şarkı yoksa (çalan ya da duraklatılmış) tık normal çalışsın
-        if a != "none" && (live.player != nil || (a != "stopmusic" && a != "quitmusic")) {
-            swallowUp = true
-            DispatchQueue.main.async { run("top_h") }
-            return nil
+    // normal tık hiç etkilenmez: üst ortada basıp yarım saniye tutunca çalışır
+    if type == .leftMouseDown && fingers.count == 1 && topHit(fingers[0])
+        && abs(fingers[0].x - 0.5) < 0.15 && prefs.act("top_h") != "none" {
+        let start = fingers[0]
+        holdWork?.cancel()
+        let work = DispatchWorkItem {
+            guard fingers.count == 1, hypot(fingers[0].x - start.x, fingers[0].y - start.y) < 0.025,
+                  CGEventSource.buttonState(.combinedSessionState, button: .left) else { return }
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+            run("top_h")
         }
+        holdWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
     }
+    if type == .leftMouseUp { holdWork?.cancel() }
     if swallowUp && type == .leftMouseUp { swallowUp = false; return nil }
     if middleDown {
         if type == .leftMouseUp { middleDown = false }
@@ -1119,18 +1127,50 @@ func coverColor(_ img: NSImage?) -> Color {
                  brightness: max(Double(c.brightnessComponent), 0.6))
 }
 
-struct Wave: View {
+struct Wave: NSViewRepresentable {
     let color: Color
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 0.16)) { c in
-            let t = c.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 2) {
-                ForEach(0..<6, id: \.self) { i in
-                    Capsule().fill(color)
-                        .frame(width: 2.5, height: 5 + 13 * abs(sin(t * (3 + Double(i % 3)) + Double(i) * 1.3)))
-                }
-            }
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView(frame: CGRect(x: 0, y: 0, width: 22, height: 14))
+        v.wantsLayer = true
+        // her barın kendi ritmi: yükseklikler (pt), ilk ve son değer aynı
+        let heights: [[CGFloat]] = [
+            [4, 8, 5, 10, 6, 4], [7, 12, 6, 9, 13, 7], [10, 6, 14, 8, 11, 10],
+            [8, 13, 7, 12, 5, 8], [6, 9, 12, 5, 10, 6], [4, 7, 4, 9, 5, 4]]
+        let times: [Double] = [1.5, 1.3, 1.2, 1.4, 1.25, 1.6]
+        for i in 0..<6 {
+            let bar = CALayer()
+            bar.frame = CGRect(x: CGFloat(i) * 4, y: 5, width: 2, height: 4)
+            bar.cornerRadius = 1
+            let a = CAKeyframeAnimation(keyPath: "bounds.size.height")
+            a.values = heights[i]; a.duration = times[i]; a.calculationMode = .cubic
+            a.repeatCount = .infinity; a.isRemovedOnCompletion = false
+            bar.add(a, forKey: "wave")
+            v.layer?.addSublayer(bar)
         }
+        return v
+    }
+    func updateNSView(_ v: NSView, context: Context) {
+        v.layer?.sublayers?.forEach { $0.backgroundColor = NSColor(color).cgColor }
+    }
+}
+
+// üst köşeleri ekrana kavisle bağlanan çentik
+struct NotchShape: Shape {
+    var radius: CGFloat
+    var animatableData: CGFloat { get { radius } set { radius = newValue } }
+    func path(in r: CGRect) -> Path {
+        let t: CGFloat = 8
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.minY))
+        p.addQuadCurve(to: CGPoint(x: r.minX + t, y: r.minY + t), control: CGPoint(x: r.minX + t, y: r.minY))
+        p.addLine(to: CGPoint(x: r.minX + t, y: r.maxY - radius))
+        p.addQuadCurve(to: CGPoint(x: r.minX + t + radius, y: r.maxY), control: CGPoint(x: r.minX + t, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.maxX - t - radius, y: r.maxY))
+        p.addQuadCurve(to: CGPoint(x: r.maxX - t, y: r.maxY - radius), control: CGPoint(x: r.maxX - t, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.maxX - t, y: r.minY + t))
+        p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.minY), control: CGPoint(x: r.maxX - t, y: r.minY))
+        p.closeSubpath()
+        return p
     }
 }
 
@@ -1223,8 +1263,8 @@ struct MonthGrid: View {
             HStack {
                 Text(fmtDate(start, pattern: "LLLL yyyy").capitalized).font(.system(size: 11, weight: .semibold))
                 Spacer()
-                Button { move(-1) } label: { Image(systemName: "chevron.left").frame(width: 16, height: 14).contentShape(Rectangle()) }
-                Button { move(1) } label: { Image(systemName: "chevron.right").frame(width: 16, height: 14).contentShape(Rectangle()) }
+                Button { move(-1) } label: { Image(systemName: "chevron.left").frame(width: 22, height: 14).contentShape(Rectangle()) }
+                Button { move(1) } label: { Image(systemName: "chevron.right").frame(width: 22, height: 14).contentShape(Rectangle()) }
             }.font(.system(size: 9, weight: .bold)).buttonStyle(.plain)
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(20), spacing: 0), count: 7), spacing: 1) {
                 ForEach(0..<7, id: \.self) { Text(wd[$0]).font(.system(size: 8)).foregroundColor(.gray) }
@@ -1371,94 +1411,89 @@ struct Island: View {
         }.buttonStyle(.plain)
     }
     var music: some View {
-        VStack(spacing: 9) {
-            HStack(spacing: 10) {
-                Cover().frame(width: 38, height: 38).background(Color.white.opacity(0.1)).cornerRadius(7)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(l.title ?? T("noMusic")).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                    if l.title != nil { Text(l.artist).font(.system(size: 10)).foregroundColor(.gray).lineLimit(1) }
+        HStack(spacing: 12) {
+            Cover().frame(width: 92, height: 92).background(Color.white.opacity(0.1))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(l.title ?? T("noMusic")).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                        if l.title != nil { Text(l.artist).font(.system(size: 11)).foregroundColor(.gray).lineLimit(1) }
+                    }
+                    Spacer(minLength: 0)
+                    if l.playing { Wave(color: l.tint).frame(width: 22, height: 14) }
                 }
-                Spacer(minLength: 0)
-                if l.playing { Wave(color: l.tint).frame(width: 28, height: 18).scaleEffect(0.8) }
+                if l.title != nil { ProgressBar() }
+                HStack(spacing: 14) {
+                    Button { control("previous track", 18) } label: { Image(systemName: "backward.fill") }
+                    Button { seek(by: -10) } label: { Image(systemName: "gobackward.10") }
+                    Button { control("playpause", 16) } label: { Image(systemName: l.playing ? "pause.fill" : "play.fill").font(.system(size: 20)).frame(width: 22) }
+                    Button { seek(by: 10) } label: { Image(systemName: "goforward.10") }
+                    Button { control("next track", 17) } label: { Image(systemName: "forward.fill") }
+                }.font(.system(size: 13)).buttonStyle(.plain).frame(maxWidth: .infinity)
             }
-            if l.title != nil { ProgressBar() }
-            HStack(spacing: 20) {
-                Button { control("previous track", 18) } label: { Image(systemName: "backward.end.fill") }
-                Button { seek(by: -10) } label: { Image(systemName: "gobackward.10") }
-                Button { control("playpause", 16) } label: { Image(systemName: l.playing ? "pause.fill" : "play.fill").font(.system(size: 19)) }
-                Button { seek(by: 10) } label: { Image(systemName: "goforward.10") }
-                Button { control("next track", 17) } label: { Image(systemName: "forward.end.fill") }
-            }.font(.system(size: 14)).buttonStyle(.plain)
         }
     }
-    var bottom: some View {
+    var header: some View {
         HStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: "timer").foregroundColor(.gray)
+            HStack(spacing: 4) {
                 if let e = l.timerEnd {
-                    left(e).font(.system(size: 12, weight: .medium)).frame(minWidth: 44, alignment: .leading)
+                    left(e).font(.system(size: 12, weight: .medium)).frame(width: 48, alignment: .leading)
                     chip(T("cancel")) { l.timerEnd = nil }
                 } else {
+                    Image(systemName: "timer").foregroundColor(.gray)
                     ForEach([1, 5, 25], id: \.self) { n in
-                        chip("\(n) \(T("min"))") { l.timerEnd = Date().addingTimeInterval(Double(n * 60)) }
+                        chip("\(n)\(T("min"))") { l.timerEnd = Date().addingTimeInterval(Double(n * 60)) }
                     }
                 }
-            }
-            Spacer()
-            Button {
-                m.hover = false
-                menuActions.openSettings()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "gearshape.fill")
-                }
-                .font(.system(size: 11, weight: .medium))
-                .padding(.horizontal, 10).padding(.vertical, 4)
-                .background(Capsule().fill(Color.white.opacity(0.14)))
-                .contentShape(Capsule())
-            }.buttonStyle(.plain)
-            Spacer()
-            Text("RAM %\(l.ram)").font(.system(size: 10)).foregroundColor(.gray)
-            BatteryIcon(level: l.battery, charging: l.charging)
-        }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Color.clear.frame(width: notchW, height: 1)
+            HStack(spacing: 10) {
+                BatteryIcon(level: l.battery, charging: l.charging)
+                Button { m.hover = false; menuActions.openSettings() } label: {
+                    Image(systemName: "gearshape.fill").font(.system(size: 13)).contentShape(Rectangle())
+                }.buttonStyle(.plain).help(T("settings"))
+            }.frame(maxWidth: .infinity, alignment: .trailing)
+        }.padding(.horizontal, 12)
     }
     var body: some View {
         let open = m.hover || m.message != nil
         let active = l.playing || l.timerEnd != nil
         let peeking = !open && m.peek != nil
         let idle: CGFloat = active ? notchW + (l.timerEnd != nil ? 96 : 66) : notchW
-        let w: CGFloat = m.message != nil ? 360 : (m.hover ? 540 : (peeking ? max(idle, Marquee.width + 30) : idle))
-        VStack(spacing: peeking ? 2 : 10) {
+        let w: CGFloat = m.message != nil ? 360 : (m.hover ? 570 : (peeking ? max(idle, Marquee.width + 30) : idle))
+        VStack(spacing: peeking ? 2 : 8) {
             HStack {
                 if !open && active {
                     if l.playing { Cover().frame(width: 22, height: 22).cornerRadius(5) }
                     Spacer()
                     if let e = l.timerEnd { left(e).font(.system(size: 11)).frame(width: 40) }
-                    else { Wave(color: l.tint) }
+                    else { Wave(color: l.tint).frame(width: 22, height: 14) }
                 }
             }
             .padding(.horizontal, 6)
             .frame(height: notchH)
+            .overlay { if m.hover && m.message == nil { header } }
             if peeking, let t = m.peek {
                 Marquee(text: t).id(t)
             }
             if let msg = m.message {
                 Text(msg).font(.system(size: 13, weight: .medium))
             } else if m.hover {
-                HStack(alignment: .top, spacing: 12) {
-                    music.frame(width: 240)
-                    Rectangle().fill(Color.white.opacity(0.12)).frame(width: 1, height: 128)
+                HStack(alignment: .center, spacing: 10) {
+                    music.frame(width: 264)
+                    Rectangle().fill(Color.white.opacity(0.12)).frame(width: 1, height: 110)
                     CalendarCard()
                 }.padding(.horizontal, 16)
-                bottom.padding(.horizontal, 16)
             }
         }
         .foregroundColor(.white)
         .fontDesign(.rounded)
-        .padding(.bottom, open ? 14 : (peeking ? 7 : 0))
+        .padding(.bottom, open ? 10 : (peeking ? 7 : 0))
         .frame(width: w)
+        .padding(.horizontal, 8)
         .background(Color.black)
-        .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 18, bottomTrailingRadius: 18))
+        .clipShape(NotchShape(radius: open ? 26 : 12))
         .onHover { h in if h && !m.hover { select(Date()) }; m.hover = h }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(.spring(response: 0.35, dampingFraction: 0.75), value: w)
