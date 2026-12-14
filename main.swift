@@ -286,7 +286,7 @@ let strings: [String: [String]] = [
     "bottomStrip": ["Bottom strip", "Alt şerit", "Franja inferior", "Bande inférieure", "Unterer Streifen", "Faixa inferior", "Нижняя полоса", "الشريط السفلي", "底部区域", "下部ストリップ", "निचली पट्टी"],
     "songPeek": ["Show song name when it changes", "Şarkı değişince adını göster", "Mostrar el nombre al cambiar de canción", "Afficher le titre au changement de chanson", "Titel bei Liedwechsel anzeigen", "Mostrar o nome ao mudar de música", "Показывать название при смене трека", "إظهار اسم الأغنية عند تغييرها", "切歌时显示歌名", "曲が変わったら曲名を表示", "गाना बदलने पर नाम दिखाएँ"],
     "kbdSens": ["Keyboard light sensitivity", "Klavye ışığı hassasiyeti", "Sensibilidad de la luz del teclado", "Sensibilité du rétroéclairage", "Empfindlichkeit Tastaturlicht", "Sensibilidade da luz do teclado", "Чувствительность подсветки", "حساسية إضاءة لوحة المفاتيح", "键盘背光灵敏度", "キーボードライトの感度", "कीबोर्ड लाइट संवेदनशीलता"],
-    "general": ["General", "Genel"], "holdPress": ["Press and hold", "Basılı tut"], "addEvent": ["Add event", "Etkinlik ekle"], "eventTitle": ["Title", "Başlık"],
+    "general": ["General", "Genel"], "holdPress": ["Triple click", "3 kez tıkla"], "addEvent": ["Add event", "Etkinlik ekle"], "eventTitle": ["Title", "Başlık"],
     "date": ["Date", "Tarih"], "save": ["Save", "Kaydet"],
     "volUp": ["Volume up", "Sesi artır", "Subir volumen", "Volume +", "Lauter", "Aumentar volume", "Громче", "رفع الصوت", "调高音量", "音量を上げる", "आवाज़ बढ़ाएँ"],
     "volDown": ["Volume down", "Sesi azalt", "Bajar volumen", "Volume −", "Leiser", "Diminuir volume", "Тише", "خفض الصوت", "调低音量", "音量を下げる", "आवाज़ घटाएँ"],
@@ -952,7 +952,8 @@ func restartTrackpad() {
     startTrackpad()
 }
 
-var holdWork: DispatchWorkItem?
+var topClicks = 0
+var topClickTime = Date.distantPast
 let onClick: CGEventTapCallBack = { _, type, event, _ in
     let pass = Unmanaged.passUnretained(event)
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
@@ -970,21 +971,21 @@ let onClick: CGEventTapCallBack = { _, type, event, _ in
         DispatchQueue.main.async { run(z + "_h") }
         return nil
     }
-    // normal tık hiç etkilenmez: üst ortada basıp yarım saniye tutunca çalışır
-    if type == .leftMouseDown && fingers.count == 1 && topHit(fingers[0])
-        && abs(fingers[0].x - 0.5) < 0.15 && prefs.act("top_h") != "none" {
-        let start = fingers[0]
-        holdWork?.cancel()
-        let work = DispatchWorkItem {
-            guard fingers.count == 1, hypot(fingers[0].x - start.x, fingers[0].y - start.y) < 0.025,
-                  CGEventSource.buttonState(.combinedSessionState, button: .left) else { return }
-            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-            run("top_h")
+    // üst ortada art arda 3 tık: durdur / devam ettir (tıklar yine normal çalışır)
+    if type == .leftMouseDown {
+        if fingers.count == 1 && topHit(fingers[0]) && abs(fingers[0].x - 0.5) < 0.18 && prefs.act("top_h") != "none" {
+            let now = Date()
+            topClicks = now.timeIntervalSince(topClickTime) < 0.5 ? topClicks + 1 : 1
+            topClickTime = now
+            if topClicks == 3 {
+                topClicks = 0
+                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                DispatchQueue.main.async { run("top_h") }
+            }
+        } else {
+            topClicks = 0
         }
-        holdWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
     }
-    if type == .leftMouseUp { holdWork?.cancel() }
     if swallowUp && type == .leftMouseUp { swallowUp = false; return nil }
     if middleDown {
         if type == .leftMouseUp { middleDown = false }
