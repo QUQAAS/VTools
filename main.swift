@@ -95,7 +95,9 @@ func screenshot() {
     }
     shotPanel?.orderOut(nil)
     let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd_HH.mm.ss"
-    let path = NSHomeDirectory() + "/Desktop/Ekran_\(f.string(from: Date())).png"
+    let dir = NSHomeDirectory() + "/Desktop/Ekran Görüntüleri"
+    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    let path = dir + "/Ekran_\(f.string(from: Date())).png"
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
     p.arguments = [path]
@@ -131,6 +133,8 @@ func checkPasteboard() {
     } else if let i = NSImage(pasteboard: pb) {
         history.items.insert(Clip(text: nil, image: i), at: 0)
     }
+    let images = history.items.indices.filter { history.items[$0].image != nil }
+    if images.count > 5, let last = images.last { history.items.remove(at: last) }
     if history.items.count > 30 { history.items.removeLast() }
 }
 
@@ -282,6 +286,8 @@ let strings: [String: [String]] = [
     "bottomStrip": ["Bottom strip", "Alt şerit", "Franja inferior", "Bande inférieure", "Unterer Streifen", "Faixa inferior", "Нижняя полоса", "الشريط السفلي", "底部区域", "下部ストリップ", "निचली पट्टी"],
     "songPeek": ["Show song name when it changes", "Şarkı değişince adını göster", "Mostrar el nombre al cambiar de canción", "Afficher le titre au changement de chanson", "Titel bei Liedwechsel anzeigen", "Mostrar o nome ao mudar de música", "Показывать название при смене трека", "إظهار اسم الأغنية عند تغييرها", "切歌时显示歌名", "曲が変わったら曲名を表示", "गाना बदलने पर नाम दिखाएँ"],
     "kbdSens": ["Keyboard light sensitivity", "Klavye ışığı hassasiyeti", "Sensibilidad de la luz del teclado", "Sensibilité du rétroéclairage", "Empfindlichkeit Tastaturlicht", "Sensibilidade da luz do teclado", "Чувствительность подсветки", "حساسية إضاءة لوحة المفاتيح", "键盘背光灵敏度", "キーボードライトの感度", "कीबोर्ड लाइट संवेदनशीलता"],
+    "general": ["General", "Genel"], "addEvent": ["Add event", "Etkinlik ekle"], "eventTitle": ["Title", "Başlık"],
+    "date": ["Date", "Tarih"], "save": ["Save", "Kaydet"],
     "volUp": ["Volume up", "Sesi artır", "Subir volumen", "Volume +", "Lauter", "Aumentar volume", "Громче", "رفع الصوت", "调高音量", "音量を上げる", "आवाज़ बढ़ाएँ"],
     "volDown": ["Volume down", "Sesi azalt", "Bajar volumen", "Volume −", "Leiser", "Diminuir volume", "Тише", "خفض الصوت", "调低音量", "音量を下げる", "आवाज़ घटाएँ"],
     "brightUp": ["Brightness up", "Parlaklığı artır", "Más brillo", "Luminosité +", "Heller", "Mais brilho", "Ярче", "زيادة السطوع", "调高亮度", "明るくする", "चमक बढ़ाएँ"],
@@ -789,79 +795,43 @@ struct SettingsView: View {
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
-    func langChip(_ id: String, _ name: String) -> some View {
-        Button { p.lang = id } label: {
-            HStack {
-                Text(name).font(.system(size: 13, weight: .medium))
-                Spacer()
-                if p.lang == id { Image(systemName: "checkmark.circle.fill").foregroundColor(.accentColor) }
-            }
-            .padding(10)
-            .background(RoundedRectangle(cornerRadius: 10).fill(p.lang == id ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.06)))
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain)
-    }
-    func head(_ t: String) -> some View { Text(t).font(.system(size: 22, weight: .bold)) }
-
     @ViewBuilder var content: some View {
         switch tab {
         case 0:
-            head(T("trackpad"))
-            TrackpadEditor()
-            Card {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(T("gestures")).font(.system(size: 14, weight: .bold))
-                    HStack(spacing: 24) {
-                        ZonePicker(zone: "three", title: T("threeTap"))
-                        ZonePicker(zone: "four", title: T("fourTap"))
-                    }
-                }
+            Section { TrackpadEditor().frame(maxWidth: .infinity) }
+            Section(T("gestures")) {
+                HStack(spacing: 24) {
+                    ZonePicker(zone: "three", title: T("threeTap"))
+                    ZonePicker(zone: "four", title: T("fourTap"))
+                }.frame(maxWidth: .infinity)
             }
         case 1:
-            head(T("sensitivity"))
-            Card {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(T("sliderSpeed")).font(.system(size: 12))
-                    Slider(value: $p.step, in: 0.02...0.18)
-                    Text(T("kbdSens")).font(.system(size: 12))
-                    Slider(value: $p.kbdSpeed, in: 0.8...6)
-                }
-            }
-            Card { Toggle(T("songPeek"), isOn: $p.peek) }
-            Card {
-                VStack(alignment: .leading, spacing: 10) {
-                    Stepper("\(T("tapsCount")): \(p.taps)", value: $p.taps, in: 2...4)
-                    Picker(T("edgeLock"), selection: $p.guardMode) {
-                        Text(T("guard0")).tag(0)
-                        Text(T("guard1")).tag(1)
-                        Text(T("guard2")).tag(2)
-                    }
-                }
-            }
-            Card {
+            Section {
                 Toggle(T("login"), isOn: Binding(get: { login }, set: { v in
                     if v { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
                     login = SMAppService.mainApp.status == .enabled
                 }))
+                Toggle(T("songPeek"), isOn: $p.peek)
             }
-            Card {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(T("openPerms")).font(.system(size: 13, weight: .semibold))
-                    HStack {
-                        Button("Screen Recording") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!) }
-                        Button("Accessibility") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!) }
-                    }
+            Section(T("sensitivity")) {
+                LabeledContent(T("sliderSpeed")) { Slider(value: $p.step, in: 0.02...0.18).frame(width: 180) }
+                LabeledContent(T("kbdSens")) { Slider(value: $p.kbdSpeed, in: 0.8...6).frame(width: 180) }
+                Stepper("\(T("tapsCount")): \(p.taps)", value: $p.taps, in: 2...4)
+                Picker(T("edgeLock"), selection: $p.guardMode) {
+                    Text(T("guard0")).tag(0); Text(T("guard1")).tag(1); Text(T("guard2")).tag(2)
                 }
             }
-        case 2:
-            head(T("language"))
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
-                langChip("auto", T("langAuto"))
-                ForEach(langs) { langChip($0.id, $0.name) }
+            Section(T("openPerms")) {
+                Button("Screen Recording") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!) }
+                Button("Accessibility") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!) }
             }
+        case 2:
+            Picker(T("language"), selection: $p.lang) {
+                Text(T("langAuto")).tag("auto")
+                ForEach(langs) { Text($0.name).tag($0.id) }
+            }.pickerStyle(.inline)
         default:
-            head(T("about"))
-            Card {
+            Section {
                 VStack(spacing: 8) {
                     Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72)
                     Text("VTools").font(.system(size: 22, weight: .bold))
@@ -883,19 +853,16 @@ struct SettingsView: View {
                     Text("VTools").font(.system(size: 18, weight: .bold))
                 }.padding(.bottom, 14).padding(.leading, 6)
                 side(0, "hand.point.up.left.fill", T("trackpad"))
-                side(1, "slider.horizontal.3", T("sensitivity"))
+                side(1, "gearshape", T("general"))
                 side(2, "globe", T("language"))
                 side(3, "info.circle", T("about"))
                 Spacer()
             }
             .padding(14).frame(width: 190)
             .background(Color.primary.opacity(0.04))
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) { content }
-                    .padding(24).frame(maxWidth: .infinity, alignment: .leading)
-            }
+            Form { content }.formStyle(.grouped)
         }
-        .frame(width: 780, height: 560)
+        .frame(width: 820, height: 580)
         .fontDesign(.rounded)
     }
 }
@@ -951,6 +918,20 @@ func startTrackpad() {
         unsafeBitCast(b, to: Register.self)(dev, onFrame)
         unsafeBitCast(c, to: Start.self)(dev, 0)
     }
+}
+
+func restartTrackpad() {
+    guard let lib = dlopen("/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport", RTLD_NOW),
+          let u = dlsym(lib, "MTUnregisterContactFrameCallback"), let x = dlsym(lib, "MTDeviceStop"),
+          let list = devices else { return }
+    typealias Stop = @convention(c) (UnsafeMutableRawPointer) -> Void
+    for i in 0..<CFArrayGetCount(list) {
+        let dev = UnsafeMutableRawPointer(mutating: CFArrayGetValueAtIndex(list, i)!)
+        unsafeBitCast(u, to: Register.self)(dev, onFrame)
+        unsafeBitCast(x, to: Stop.self)(dev)
+    }
+    fingers = []
+    startTrackpad()
 }
 
 let onClick: CGEventTapCallBack = { _, type, event, _ in
@@ -1013,6 +994,8 @@ final class Live: ObservableObject {
     var positionDate = Date()
     @Published var duration = 1.0
     @Published var events: [Ev] = []
+    @Published var day = Calendar.current.startOfDay(for: Date())
+    @Published var charging = false
     @Published var cover: NSImage? = nil { didSet { tint = coverColor(cover) } }
     @Published var tint = Color.gray
     @Published var timerEnd: Date? = nil
@@ -1022,9 +1005,12 @@ final class Live: ObservableObject {
 let live = Live()
 var trackKey = ""
 
+var scripts: [String: NSAppleScript] = [:]
 func script(_ src: String) -> NSAppleEventDescriptor? {
+    guard let s = scripts[src] ?? NSAppleScript(source: src) else { return nil }
+    if scripts.count < 40 { scripts[src] = s }
     var err: NSDictionary?
-    let r = NSAppleScript(source: src)?.executeAndReturnError(&err)
+    let r = s.executeAndReturnError(&err)
     return err == nil ? r : nil
 }
 
@@ -1079,19 +1065,25 @@ func control(_ cmd: String, _ key: Int? = nil) {
 
 let store = EKEventStore()
 func updateCalendar() {
-    let now = Date()
-    let end = Calendar.current.startOfDay(for: now).addingTimeInterval(172800)
-    let list = store.events(matching: store.predicateForEvents(withStart: now, end: end, calendars: nil))
+    let today = Calendar.current.isDateInToday(live.day)
+    let from = today ? Date() : live.day
+    let to = live.day.addingTimeInterval(today ? 172800 : 86400)
+    let list = store.events(matching: store.predicateForEvents(withStart: from, end: to, calendars: nil))
     live.events = list.sorted { $0.startDate < $1.startDate }.prefix(3).map { e in
         Ev(date: e.startDate, allDay: e.isAllDay, title: e.title ?? "", color: Color(nsColor: e.calendar.color))
     }
 }
+func select(_ d: Date) { live.day = Calendar.current.startOfDay(for: d); updateCalendar() }
 
 func updateStats() {
     let info = IOPSCopyPowerSourcesInfo().takeRetainedValue()
     for src in IOPSCopyPowerSourcesList(info).takeRetainedValue() as [CFTypeRef] {
         if let d = IOPSGetPowerSourceDescription(info, src)?.takeUnretainedValue() as? [String: Any],
-           let c = d[kIOPSCurrentCapacityKey] as? Int { live.battery = c }
+           let c = d[kIOPSCurrentCapacityKey] as? Int {
+            if live.battery != c { live.battery = c }
+            let ac = d[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue
+            if live.charging != ac { live.charging = ac }
+        }
     }
     var vm = vm_statistics64()
     var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
@@ -1102,7 +1094,8 @@ func updateStats() {
     }
     if ok == KERN_SUCCESS {
         let pages = UInt64(vm.active_count) + UInt64(vm.wire_count) + UInt64(vm.compressor_page_count)
-        live.ram = Int(pages * UInt64(getpagesize()) * 100 / ProcessInfo.processInfo.physicalMemory)
+        let r = Int(pages * UInt64(getpagesize()) * 100 / ProcessInfo.processInfo.physicalMemory)
+        if live.ram != r { live.ram = r }
     }
     if let e = live.timerEnd, e <= Date() {
         live.timerEnd = nil
@@ -1129,7 +1122,7 @@ func coverColor(_ img: NSImage?) -> Color {
 struct Wave: View {
     let color: Color
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.08)) { c in
+        TimelineView(.animation(minimumInterval: 0.16)) { c in
             let t = c.date.timeIntervalSinceReferenceDate
             HStack(spacing: 2) {
                 ForEach(0..<6, id: \.self) { i in
@@ -1217,59 +1210,123 @@ struct ProgressBar: View {
 
 struct MonthGrid: View {
     @ObservedObject var p = prefs
+    @ObservedObject var l = live
+    func move(_ n: Int) { if let d = Calendar.current.date(byAdding: .month, value: n, to: l.day) { select(d) } }
     var body: some View {
         let cal = Calendar.current
-        let now = Date()
-        let start = cal.date(from: cal.dateComponents([.year, .month], from: now)) ?? now
+        let start = cal.date(from: cal.dateComponents([.year, .month], from: l.day)) ?? l.day
         let n = cal.range(of: .day, in: .month, for: start)?.count ?? 30
         let lead = (cal.component(.weekday, from: start) - cal.firstWeekday + 7) % 7
-        let today = cal.component(.day, from: now)
         let cells: [Int] = Array(repeating: 0, count: lead) + Array(1...n)
         let wd = weekdaySymbols()
-        let cols = Array(repeating: GridItem(.fixed(21), spacing: 0), count: 7)
-        VStack(spacing: 4) {
-            Text(fmtDate(now, pattern: "LLLL").capitalized)
-                .font(.system(size: 11, weight: .semibold)).frame(maxWidth: .infinity, alignment: .leading)
-            LazyVGrid(columns: cols, spacing: 1) {
-                ForEach(0..<7, id: \.self) { Text(wd[$0]).font(.system(size: 9)).foregroundColor(.gray) }
+        VStack(spacing: 3) {
+            HStack {
+                Text(fmtDate(start, pattern: "LLLL yyyy").capitalized).font(.system(size: 11, weight: .semibold))
+                Spacer()
+                Button { move(-1) } label: { Image(systemName: "chevron.left").frame(width: 16, height: 14).contentShape(Rectangle()) }
+                Button { move(1) } label: { Image(systemName: "chevron.right").frame(width: 16, height: 14).contentShape(Rectangle()) }
+            }.font(.system(size: 9, weight: .bold)).buttonStyle(.plain)
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(20), spacing: 0), count: 7), spacing: 1) {
+                ForEach(0..<7, id: \.self) { Text(wd[$0]).font(.system(size: 8)).foregroundColor(.gray) }
                 ForEach(0..<cells.count, id: \.self) { i in
                     let d = cells[i]
-                    Text(d == 0 ? "" : "\(d)")
-                        .font(.system(size: 10, weight: d == today ? .bold : .regular))
-                        .frame(width: 18, height: 16)
-                        .background(Circle().fill(d == today ? Color.red : Color.clear))
+                    if d == 0 { Color.clear.frame(width: 18, height: 16) } else {
+                        let date = cal.date(byAdding: .day, value: d - 1, to: start) ?? start
+                        Button { select(date) } label: {
+                            Text("\(d)").font(.system(size: 10, weight: cal.isDateInToday(date) ? .bold : .regular))
+                                .frame(width: 18, height: 16)
+                                .background(Circle().fill(cal.isDateInToday(date) ? Color.red : (cal.isDate(date, inSameDayAs: l.day) ? Color.white.opacity(0.28) : .clear)))
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
                 }
             }
-        }.frame(width: 147)
+        }.frame(width: 140)
     }
 }
 
-// Apple'ın takvim widget'ı gibi: solda gün ve etkinlikler, sağda ay
 struct CalendarCard: View {
     @ObservedObject var l = live
     @ObservedObject var p = prefs
-    func sub(_ e: Ev) -> String {
-        let t = e.allDay ? T("allDay") : fmtDate(e.date, time: .short)
-        return Calendar.current.isDateInToday(e.date) ? t : fmtDate(e.date, date: .medium, rel: true) + " " + t
-    }
     var body: some View {
-        let now = Date()
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(fmtDate(now, pattern: "EEEE").uppercased()).font(.system(size: 9, weight: .bold)).foregroundColor(.red)
-                Text("\(Calendar.current.component(.day, from: now))").font(.system(size: 26, weight: .light))
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(fmtDate(l.day, pattern: "EEEE").uppercased()).font(.system(size: 9, weight: .bold)).foregroundColor(.red)
+                HStack {
+                    Text("\(Calendar.current.component(.day, from: l.day))").font(.system(size: 24, weight: .light))
+                    Spacer()
+                    Button { model.hover = false; openAddEvent() } label: { Image(systemName: "plus.circle.fill").font(.system(size: 18)) }
+                        .buttonStyle(.plain).help(T("addEvent"))
+                }
                 if l.events.isEmpty { Text(T("noEvents")).font(.system(size: 10)).foregroundColor(.gray) }
                 ForEach(l.events) { e in
-                    HStack(spacing: 6) {
-                        Capsule().fill(e.color).frame(width: 3, height: 22)
+                    HStack(spacing: 5) {
+                        Capsule().fill(e.color).frame(width: 3, height: 20)
                         VStack(alignment: .leading, spacing: 0) {
-                            Text(e.title).font(.system(size: 11, weight: .medium)).lineLimit(1)
-                            Text(sub(e)).font(.system(size: 9)).foregroundColor(.gray).lineLimit(1)
+                            Text(e.title).font(.system(size: 10, weight: .medium)).lineLimit(1)
+                            Text(e.allDay ? T("allDay") : fmtDate(e.date, time: .short)).font(.system(size: 9)).foregroundColor(.gray)
                         }
                     }
                 }
-            }.frame(width: 108, alignment: .leading)
+            }.frame(width: 92, alignment: .leading)
             MonthGrid()
+        }
+    }
+}
+
+struct AddEvent: View {
+    @State var title = ""
+    @State var date: Date
+    @State var allDay = false
+    @State var error = ""
+    func save() {
+        let e = EKEvent(eventStore: store)
+        e.title = title; e.isAllDay = allDay; e.startDate = date; e.endDate = date.addingTimeInterval(3600)
+        e.calendar = store.defaultCalendarForNewEvents
+        do { try store.save(e, span: .thisEvent); select(date); eventWindow?.close() }
+        catch { self.error = error.localizedDescription }
+    }
+    var body: some View {
+        Form {
+            TextField(T("eventTitle"), text: $title)
+            DatePicker(T("date"), selection: $date, displayedComponents: allDay ? [.date] : [.date, .hourAndMinute])
+            Toggle(T("allDay").capitalized, isOn: $allDay)
+            if !error.isEmpty { Text(error).foregroundColor(.red) }
+            HStack {
+                Spacer()
+                Button(T("cancel")) { eventWindow?.close() }.keyboardShortcut(.cancelAction)
+                Button(T("save"), action: save).keyboardShortcut(.defaultAction).disabled(title.isEmpty)
+            }
+        }.formStyle(.grouped).frame(width: 340, height: 230)
+    }
+}
+var eventWindow: NSWindow?
+func openAddEvent() {
+    let cal = Calendar.current
+    let hour = min(cal.component(.hour, from: Date()) + 1, 23)
+    let date = cal.date(bySettingHour: hour, minute: 0, second: 0, of: live.day) ?? live.day
+    eventWindow?.close()
+    let w = NSWindow(contentViewController: NSHostingController(rootView: AddEvent(date: date)))
+    w.title = T("addEvent"); w.styleMask = [.titled, .closable]; w.isReleasedWhenClosed = false
+    eventWindow = w
+    NSApp.activate(ignoringOtherApps: true); w.center(); w.makeKeyAndOrderFront(nil)
+}
+
+struct BatteryIcon: View {
+    let level: Int
+    let charging: Bool
+    var color: Color { charging ? .green : (level <= 20 ? .red : (ProcessInfo.processInfo.isLowPowerModeEnabled ? .yellow : .white)) }
+    var body: some View {
+        HStack(spacing: 4) {
+            Text("%\(level)").font(.system(size: 11, weight: .medium).monospacedDigit())
+            HStack(spacing: 1) {
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 3.5).stroke(Color.white.opacity(0.45), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 2).fill(color).frame(width: max(2, 19 * CGFloat(level) / 100), height: 8).padding(.leading, 2)
+                    if charging { Image(systemName: "bolt.fill").font(.system(size: 9)).shadow(color: .black, radius: 1).frame(width: 23) }
+                }.frame(width: 23, height: 12)
+                Capsule().fill(Color.white.opacity(0.45)).frame(width: 1.5, height: 4)
+            }
         }
     }
 }
@@ -1354,7 +1411,6 @@ struct Island: View {
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "gearshape.fill")
-                    Text(T("settings"))
                 }
                 .font(.system(size: 11, weight: .medium))
                 .padding(.horizontal, 10).padding(.vertical, 4)
@@ -1362,7 +1418,8 @@ struct Island: View {
                 .contentShape(Capsule())
             }.buttonStyle(.plain)
             Spacer()
-            Text("\(T("battery")) %\(l.battery)  ·  RAM %\(l.ram)").font(.system(size: 10)).foregroundColor(.gray)
+            Text("RAM %\(l.ram)").font(.system(size: 10)).foregroundColor(.gray)
+            BatteryIcon(level: l.battery, charging: l.charging)
         }
     }
     var body: some View {
@@ -1370,7 +1427,7 @@ struct Island: View {
         let active = l.playing || l.timerEnd != nil
         let peeking = !open && m.peek != nil
         let idle: CGFloat = active ? notchW + (l.timerEnd != nil ? 96 : 66) : notchW
-        let w: CGFloat = m.message != nil ? 360 : (m.hover ? 640 : (peeking ? max(idle, Marquee.width + 30) : idle))
+        let w: CGFloat = m.message != nil ? 360 : (m.hover ? 540 : (peeking ? max(idle, Marquee.width + 30) : idle))
         VStack(spacing: peeking ? 2 : 10) {
             HStack {
                 if !open && active {
@@ -1388,12 +1445,12 @@ struct Island: View {
             if let msg = m.message {
                 Text(msg).font(.system(size: 13, weight: .medium))
             } else if m.hover {
-                HStack(alignment: .top, spacing: 16) {
-                    music.frame(width: 300)
-                    Rectangle().fill(Color.white.opacity(0.12)).frame(width: 1, height: 130)
+                HStack(alignment: .top, spacing: 12) {
+                    music.frame(width: 240)
+                    Rectangle().fill(Color.white.opacity(0.12)).frame(width: 1, height: 128)
                     CalendarCard()
-                }.padding(.horizontal, 22)
-                bottom.padding(.horizontal, 22)
+                }.padding(.horizontal, 16)
+                bottom.padding(.horizontal, 16)
             }
         }
         .foregroundColor(.white)
@@ -1402,7 +1459,7 @@ struct Island: View {
         .frame(width: w)
         .background(Color.black)
         .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 18, bottomTrailingRadius: 18))
-        .onHover { m.hover = $0 }
+        .onHover { h in if h && !m.hover { select(Date()) }; m.hover = h }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(.spring(response: 0.35, dampingFraction: 0.75), value: w)
         .animation(.spring(response: 0.35, dampingFraction: 0.75), value: peeking)
@@ -1465,9 +1522,30 @@ prefs.$lang.dropFirst().sink { _ in
 _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
 startTrackpad()
 startClicks()
-Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in checkPasteboard() }
-Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in updateStats() }
-Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in updateSong() }
+Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { _ in checkPasteboard() }.tolerance = 0.3
+Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+    updateStats()
+    // izin sonradan verilirse yeniden başlatmaya gerek kalmasın
+    if tapPort == nil && AXIsProcessTrusted() { startClicks() }
+}.tolerance = 0.2
+Timer.scheduledTimer(withTimeInterval: 6, repeats: true) { _ in updateSong() }.tolerance = 1
+// şarkı değişimini yoklamak yerine uygulamadan haber al
+for n in ["com.spotify.client.PlaybackStateChanged", "com.apple.Music.playerInfo"] {
+    DistributedNotificationCenter.default().addObserver(forName: Notification.Name(n), object: nil, queue: .main) { _ in updateSong() }
+}
+NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: store, queue: .main) { _ in updateCalendar() }
+// uykudan dönünce trackpad ve tık dinleyicisi takılmasın
+NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+        restartTrackpad()
+        if let t = tapPort { CGEvent.tapEnable(tap: t, enable: true) }
+    }
+}
+// ekran takılıp çıkınca çentik yerinde kalsın
+NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
+    guard let sc = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.screens.first else { return }
+    panel.setFrameOrigin(CGPoint(x: sc.frame.midX - size.width / 2, y: sc.frame.maxY - size.height))
+}
 store.requestFullAccessToEvents { ok, _ in DispatchQueue.main.async { if ok { updateCalendar() } } }
 Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in updateCalendar() }
 app.run()
