@@ -242,9 +242,14 @@ func systemLang() -> String {
 }
 extension Prefs {
     var code: String { lang == "auto" ? systemLang() : lang }
+    func act(_ k: String) -> String {
+        zones[k] ?? (["top": "songswipe", "top_h": "stopmusic", "bottom": "kbd"][k] ?? "none")
+    }
     // Bölge boyutu: genişlik ve yükseklik, trackpad'in 0...1 oranı olarak
     func size(_ z: String) -> (w: CGFloat, h: CGFloat) {
         if let v = sizes[z], v.count == 2 { return (CGFloat(v[0]), CGFloat(v[1])) }
+        if z == "top" { return (0.5, 0.16) }
+        if z == "bottom" { return (0.5, 0.14) }
         if z == "left" || z == "right" { return (CGFloat(edge), 1.0) }
         return (CGFloat(corner), CGFloat(corner * 1.4))
     }
@@ -257,6 +262,11 @@ func T(_ k: String) -> String {
 }
 
 let strings: [String: [String]] = [
+    "songSwipe": ["Swipe: next/previous song", "Kaydır: sonraki/önceki şarkı", "Deslizar: siguiente/anterior", "Balayer : suivant/précédent", "Wischen: nächster/vorheriger Titel", "Deslizar: próxima/anterior", "Смахивание: след./пред. трек", "اسحب: التالية/السابقة", "滑动：下一首/上一首", "スワイプ：次の曲/前の曲", "स्वाइप: अगला/पिछला गाना"],
+    "stopMusic": ["Stop music", "Müziği durdur", "Detener música", "Arrêter la musique", "Musik stoppen", "Parar música", "Остановить музыку", "إيقاف الموسيقى", "停止音乐", "音楽を停止", "संगीत रोकें"],
+    "quitMusic": ["Quit music app", "Müzik uygulamasını kapat", "Cerrar app de música", "Quitter l'app musique", "Musik-App beenden", "Fechar app de música", "Закрыть музыкальное приложение", "إغلاق تطبيق الموسيقى", "退出音乐应用", "音楽アプリを終了", "संगीत ऐप बंद करें"],
+    "topStrip": ["Top strip", "Üst şerit", "Franja superior", "Bande supérieure", "Oberer Streifen", "Faixa superior", "Верхняя полоса", "الشريط العلوي", "顶部区域", "上部ストリップ", "ऊपरी पट्टी"],
+    "bottomStrip": ["Bottom strip", "Alt şerit", "Franja inferior", "Bande inférieure", "Unterer Streifen", "Faixa inferior", "Нижняя полоса", "الشريط السفلي", "底部区域", "下部ストリップ", "निचली पट्टी"],
     "volUp": ["Volume up", "Sesi artır", "Subir volumen", "Volume +", "Lauter", "Aumentar volume", "Громче", "رفع الصوت", "调高音量", "音量を上げる", "आवाज़ बढ़ाएँ"],
     "volDown": ["Volume down", "Sesi azalt", "Bajar volumen", "Volume −", "Leiser", "Diminuir volume", "Тише", "خفض الصوت", "调低音量", "音量を下げる", "आवाज़ घटाएँ"],
     "brightUp": ["Brightness up", "Parlaklığı artır", "Más brillo", "Luminosité +", "Heller", "Mais brilho", "Ярче", "زيادة السطوع", "调高亮度", "明るくする", "चमक बढ़ाएँ"],
@@ -333,7 +343,7 @@ let strings: [String: [String]] = [
 
 var awake: Process?
 func run(_ zone: String) {
-    switch prefs.zones[zone] ?? "none" {
+    switch prefs.act(zone) {
     case "screenshot": screenshot()
     case "clipboard": toggleClips()
     case "playpause": control("playpause", 16)
@@ -348,12 +358,16 @@ func run(_ zone: String) {
             model.show(T("awakeOn"))
         }
     case "app": if let a = prefs.apps[zone] { NSWorkspace.shared.open(URL(fileURLWithPath: a)) }
+    case "stopmusic":
+        if let pl = live.player { _ = script("tell application \"\(pl)\" to \(pl == "Music" ? "stop" : "pause")"); updateSong() }
+    case "quitmusic":
+        if let pl = live.player { _ = script("tell application \"\(pl)\" to quit"); updateSong() }
     case "volup": mediaKey(0)
     case "voldown": mediaKey(1)
     case "brightup": mediaKey(2)
     case "brightdown": mediaKey(3)
-    case "kbdup": mediaKey(21)
-    case "kbddown": mediaKey(22)
+    case "kbdup": kbdStep(true)
+    case "kbddown": kbdStep(false)
     case "prev": control("previous track", 18)
     case "mic": _ = script("set v to input volume of (get volume settings)\nif v > 0 then\nset volume input volume 0\nelse\nset volume input volume 100\nend if")
     case "dark": _ = script("tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode")
@@ -377,7 +391,17 @@ func edgeHit(_ p: CGPoint) -> Bool {
     let l = prefs.size("left"), r = prefs.size("right")
     if p.x < l.w && abs(p.y - 0.5) < l.h / 2 { return true }
     if p.x > 1 - r.w && abs(p.y - 0.5) < r.h / 2 { return true }
-    return false
+    return bottomHit(p)
+}
+
+func bottomHit(_ p: CGPoint) -> Bool {
+    let b = prefs.size("bottom")
+    return abs(p.x - 0.5) < b.w / 2 && p.y < b.h && cornerZone(p) == nil
+}
+
+func topHit(_ p: CGPoint) -> Bool {
+    let t = prefs.size("top")
+    return abs(p.x - 0.5) < t.w / 2 && p.y > 1 - t.h && cornerZone(p) == nil
 }
 
 var cornerStart: (time: Date, zone: String, point: CGPoint)? = nil
@@ -401,16 +425,17 @@ func cornerTap(_ pts: [CGPoint]) {
 var edgeSince = Date()
 var armed = false
 var frozen = CGPoint.zero
+var edgeZone = ""
 func edgeSwipe(_ pts: [CGPoint]) {
     guard pts.count == 1, let p = pts.first else { edgeStart = nil; armed = false; return }
     if fingers.isEmpty {
         edgeStart = edgeHit(p) ? p : nil
+        edgeZone = bottomHit(p) ? "bottom" : (p.x > 0.5 ? "right" : "left")
         edgeSince = Date(); armed = false
         return
     }
     guard let s = edgeStart else { return }
-    let zone = s.x > 0.5 ? "right" : "left"
-    let action = prefs.zones[zone] ?? "none"
+    let action = prefs.act(edgeZone)
     if action == "none" { return }
     if !armed {
         switch prefs.guardMode {
@@ -428,16 +453,51 @@ func edgeSwipe(_ pts: [CGPoint]) {
         return
     }
     CGWarpMouseCursorPosition(frozen)
-    guard abs(p.y - s.y) > prefs.step else { return }
-    let up = p.y > s.y
-    mediaKey(action == "volume" ? (up ? 0 : 1) : (action == "kbd" ? (up ? 21 : 22) : (up ? 2 : 3)))
-    edgeStart = CGPoint(x: s.x, y: p.y)
+    // alt şerit yatay, kenarlar dikey kayar
+    let flat = edgeZone == "bottom"
+    let delta = flat ? p.x - s.x : p.y - s.y
+    guard abs(delta) > prefs.step else { return }
+    adjust(action, delta > 0)
+    edgeStart = flat ? CGPoint(x: p.x, y: s.y) : CGPoint(x: s.x, y: p.y)
+}
+
+func adjust(_ action: String, _ up: Bool) {
+    if action == "kbd" { kbdStep(up) }
+    else { mediaKey(action == "volume" ? (up ? 0 : 1) : (up ? 2 : 3)) }
+}
+
+var topStart: CGPoint? = nil
+var topTime = Date()
+var topDone = false
+// Üst şerit: yatay kaydır, sonraki/önceki şarkı (ya da ses/parlaklık)
+func topSwipe(_ pts: [CGPoint]) {
+    guard pts.count == 1, let p = pts.first else { topStart = nil; topDone = false; return }
+    let act = prefs.act("top")
+    if fingers.isEmpty {
+        topStart = (topHit(p) && act != "none") ? p : nil
+        topTime = Date(); topDone = false
+        return
+    }
+    guard let s = topStart, !topDone else { return }
+    if abs(p.y - s.y) > 0.14 { topStart = nil; return }
+    let dx = p.x - s.x
+    if act == "songswipe" {
+        guard abs(dx) > 0.16, Date().timeIntervalSince(topTime) < 0.8 else { return }
+        topDone = true
+        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        control(dx > 0 ? "next track" : "previous track", dx > 0 ? 17 : 18)
+    } else {
+        guard abs(dx) > prefs.step else { return }
+        adjust(act, dx > 0)
+        topStart = CGPoint(x: p.x, y: s.y)
+    }
 }
 
 func touched(_ pts: [CGPoint]) {
     cornerTap(pts)
     fourFingers(pts)
     edgeSwipe(pts)
+    topSwipe(pts)
     fingers = pts
 }
 
@@ -446,18 +506,19 @@ struct ZonePicker: View {
     let zone: String
     let title: String
     var body: some View {
-        let edge = zone == "left" || zone == "right"
+        let edge = ["left", "right", "top", "bottom"].contains(zone)
         var list = edge ? [("none", T("none")), ("volume", T("volume")), ("bright", T("brightness")), ("kbd", T("keyboard"))]
             : [("none", T("none")), ("screenshot", T("screenshotAct")), ("clipboard", T("clipboard")), ("playpause", T("playPause")),
                ("next", T("nextSong")), ("mute", T("mute")), ("mission", "Mission Control"), ("sleep", T("displayOff")),
-               ("awake", T("keepAwake")), ("prev", T("prevSong")), ("volup", T("volUp")), ("voldown", T("volDown")),
+               ("awake", T("keepAwake")), ("stopmusic", T("stopMusic")), ("quitmusic", T("quitMusic")), ("prev", T("prevSong")), ("volup", T("volUp")), ("voldown", T("volDown")),
                ("brightup", T("brightUp")), ("brightdown", T("brightDown")), ("kbdup", T("kbdUp")), ("kbddown", T("kbdDown")),
                ("mic", T("micMute")), ("dark", T("darkMode")), ("lock", T("lockScreen")), ("spotlight", "Spotlight"),
                ("app", T("openApp"))]
+        if zone == "top" { list.insert(("songswipe", T("songSwipe")), at: 1) }
         if zone == "three" { list.append(("middle", T("middleClick"))) }
         return VStack(spacing: 2) {
             Text(title).font(.caption2).foregroundColor(.secondary)
-            Picker("", selection: Binding(get: { p.zones[zone] ?? "none" }, set: { v in
+            Picker("", selection: Binding(get: { p.act(zone) }, set: { v in
                 p.zones[zone] = v
                 guard v == "app" else { return }
                 let o = NSOpenPanel()
@@ -466,6 +527,54 @@ struct ZonePicker: View {
             })) { ForEach(list, id: \.0) { Text($0.1).tag($0.0) } }
             .labelsHidden().frame(width: 140)
         }
+    }
+}
+
+let kbdClient: NSObject? = {
+    _ = dlopen("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_NOW)
+    return (NSClassFromString("KeyboardBrightnessClient") as? NSObject.Type)?.init()
+}()
+let kbdID: UInt64 = {
+    let sel = NSSelectorFromString("copyKeyboardBacklightIDs")
+    guard let c = kbdClient, c.responds(to: sel),
+          let ids = c.perform(sel)?.takeRetainedValue() as? [NSNumber], let first = ids.first else { return 1 }
+    return first.uint64Value
+}()
+func kbdStep(_ up: Bool) {
+    if let v = kbdGet(), kbdSet(min(max(v + (up ? 0.0625 : -0.0625), 0), 1)) { return }
+    mediaKey(up ? 21 : 22)
+}
+func kbdGet() -> Float? {
+    guard let c = kbdClient else { return nil }
+    let sel = NSSelectorFromString("brightnessForKeyboard:")
+    guard c.responds(to: sel) else { return nil }
+    typealias F = @convention(c) (AnyObject, Selector, UInt64) -> Float
+    let imp: IMP = c.method(for: sel)
+    return unsafeBitCast(imp, to: F.self)(c, sel, kbdID)
+}
+func kbdSet(_ v: Float) -> Bool {
+    guard let c = kbdClient else { return false }
+    let sel = NSSelectorFromString("setBrightness:forKeyboard:")
+    guard c.responds(to: sel) else { return false }
+    typealias F = @convention(c) (AnyObject, Selector, Float, UInt64) -> Bool
+    let imp: IMP = c.method(for: sel)
+    return unsafeBitCast(imp, to: F.self)(c, sel, v, kbdID)
+}
+// Doğrudan ayar çalışmazsa klavye ışığı tuşlarıyla kademe kademe gider
+struct KeyboardSlider: View {
+    @State var v = Double(kbdGet() ?? 0.5)
+    @State var acc = 0.0
+    var body: some View {
+        Slider(value: Binding(get: { v }, set: { n in
+            let old = v
+            v = n
+            if !kbdSet(Float(n)) {
+                acc += (n - old) * 16
+                let k = Int(acc)
+                if k != 0 { for _ in 0..<abs(k) { mediaKey(k > 0 ? 21 : 22) }; acc -= Double(k) }
+            }
+        }), in: 0...1)
+        .onAppear { if let c = kbdGet() { v = Double(c) } }
     }
 }
 
@@ -499,6 +608,9 @@ func actionIcon(_ a: String) -> String {
     case "dark": return "circle.lefthalf.filled"
     case "lock": return "lock.fill"
     case "spotlight": return "magnifyingglass"
+    case "songswipe": return "arrow.left.arrow.right"
+    case "stopmusic": return "stop.fill"
+    case "quitmusic": return "xmark.circle.fill"
     default: return "plus"
     }
 }
@@ -509,11 +621,18 @@ struct TrackpadEditor: View {
     @State var sel = "bl"
     let W: CGFloat = 330
     let H: CGFloat = 206
-    let all = ["left", "right", "tl", "tr", "bl", "br"]
+    let all = ["left", "right", "top", "bottom", "tl", "tr", "bl", "br"]
 
     func title(_ z: String) -> String {
         ["tl": T("topLeft"), "tr": T("topRight"), "bl": T("bottomLeft"), "br": T("bottomRight"),
-         "left": T("leftEdge"), "right": T("rightEdge")][z] ?? z
+         "left": T("leftEdge"), "right": T("rightEdge"), "top": T("topStrip"), "bottom": T("bottomStrip")][z] ?? z
+    }
+    func limits(_ z: String) -> (w: ClosedRange<Double>, h: ClosedRange<Double>) {
+        switch z {
+        case "left", "right": return (0.03...0.3, 0.15...1)
+        case "top", "bottom": return (0.2...1, 0.06...0.3)
+        default: return (0.08...0.5, 0.08...0.6)
+        }
     }
     func rect(_ z: String) -> CGRect {
         let sz = p.size(z)
@@ -524,35 +643,45 @@ struct TrackpadEditor: View {
         case "bl": return CGRect(x: 0, y: H - h, width: w, height: h)
         case "br": return CGRect(x: W - w, y: H - h, width: w, height: h)
         case "left": return CGRect(x: 0, y: (H - h) / 2, width: w, height: h)
+        case "top": return CGRect(x: (W - w) / 2, y: 0, width: w, height: h)
+        case "bottom": return CGRect(x: (W - w) / 2, y: H - h, width: w, height: h)
         default: return CGRect(x: W - w, y: (H - h) / 2, width: w, height: h)
         }
     }
     func handle(_ z: String) -> CGPoint {
         let r = rect(z)
         switch z {
-        case "tl": return CGPoint(x: r.maxX, y: r.maxY)
+        case "tl", "top": return CGPoint(x: r.maxX, y: r.maxY)
         case "tr": return CGPoint(x: r.minX, y: r.maxY)
         case "bl": return CGPoint(x: r.maxX, y: r.minY)
         case "br": return CGPoint(x: r.minX, y: r.minY)
-        case "left": return CGPoint(x: r.maxX, y: r.minY)
+        case "left", "bottom": return CGPoint(x: r.maxX, y: r.minY)
         default: return CGPoint(x: r.minX, y: r.minY)
         }
     }
     func resize(_ z: String, _ pt: CGPoint) {
-        let isEdge = z == "left" || z == "right"
-        let w = ["tl", "bl", "left"].contains(z) ? pt.x / W : (W - pt.x) / W
+        let w: CGFloat
         let h: CGFloat
-        if isEdge { h = 1 - 2 * pt.y / H }
-        else { h = z.hasPrefix("t") ? pt.y / H : (H - pt.y) / H }
-        p.sizes[z] = [Double(min(max(w, isEdge ? 0.03 : 0.08), isEdge ? 0.3 : 0.5)),
-                      Double(min(max(h, isEdge ? 0.15 : 0.08), isEdge ? 1 : 0.6))]
+        switch z {
+        case "left": w = pt.x / W; h = 1 - 2 * pt.y / H
+        case "right": w = (W - pt.x) / W; h = 1 - 2 * pt.y / H
+        case "top": w = 2 * (pt.x / W - 0.5); h = pt.y / H
+        case "bottom": w = 2 * (pt.x / W - 0.5); h = (H - pt.y) / H
+        case "tl": w = pt.x / W; h = pt.y / H
+        case "tr": w = (W - pt.x) / W; h = pt.y / H
+        case "bl": w = pt.x / W; h = (H - pt.y) / H
+        default: w = (W - pt.x) / W; h = (H - pt.y) / H
+        }
+        let l = limits(z)
+        p.sizes[z] = [min(max(Double(w), l.w.lowerBound), l.w.upperBound),
+                      min(max(Double(h), l.h.lowerBound), l.h.upperBound)]
     }
     func bind(_ idx: Int) -> Binding<Double> {
         Binding(get: { let v = p.size(sel); return Double(idx == 0 ? v.w : v.h) },
                 set: { n in let v = p.size(sel); p.sizes[sel] = idx == 0 ? [n, Double(v.h)] : [Double(v.w), n] })
     }
     var body: some View {
-        let isEdge = sel == "left" || sel == "right"
+        let isSwipe = ["left", "right", "top", "bottom"].contains(sel)
         HStack(alignment: .top, spacing: 18) {
             VStack(alignment: .leading, spacing: 8) {
                 ZStack(alignment: .topLeading) {
@@ -563,7 +692,7 @@ struct TrackpadEditor: View {
                         ZStack {
                             RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(sel == z ? 0.45 : 0.16))
                             RoundedRectangle(cornerRadius: 10).stroke(Color.accentColor.opacity(sel == z ? 1 : 0.45), lineWidth: sel == z ? 2 : 1)
-                            Image(systemName: actionIcon(p.zones[z] ?? "none")).font(.system(size: 13, weight: .semibold))
+                            Image(systemName: actionIcon(p.act(z))).font(.system(size: 13, weight: .semibold))
                         }
                         .frame(width: r.width, height: r.height)
                         .position(x: r.midX, y: r.midY)
@@ -577,22 +706,32 @@ struct TrackpadEditor: View {
                 }
                 .coordinateSpace(name: "pad")
                 .frame(width: W, height: H)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(T("keyboard")).font(.system(size: 11, weight: .semibold))
+                    HStack(spacing: 8) {
+                        Image(systemName: "sun.min").foregroundColor(.secondary)
+                        KeyboardSlider()
+                        Image(systemName: "sun.max.fill").foregroundColor(.secondary)
+                    }
+                }.frame(width: W)
                 Text(T("editorHint")).font(.system(size: 11)).foregroundColor(.secondary).frame(width: W, alignment: .leading)
                 Button(T("reset")) { p.sizes = [:] }.buttonStyle(.link).font(.system(size: 11))
             }
             Card {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(title(sel)).font(.system(size: 15, weight: .bold))
-                    if isEdge { ZonePicker(zone: sel, title: T("swipeAction")) }
-                    else {
+                    if isSwipe {
+                        ZonePicker(zone: sel, title: T("swipeAction"))
+                        if sel == "top" { ZonePicker(zone: "top_h", title: T("hard")) }
+                    } else {
                         ZonePicker(zone: sel, title: T("soft"))
                         ZonePicker(zone: sel + "_h", title: T("hard"))
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(T("width")).font(.system(size: 10)).foregroundColor(.secondary)
-                        Slider(value: bind(0), in: isEdge ? 0.03...0.3 : 0.08...0.5)
+                        Slider(value: bind(0), in: limits(sel).w)
                         Text(T("height")).font(.system(size: 10)).foregroundColor(.secondary)
-                        Slider(value: bind(1), in: isEdge ? 0.15...1 : 0.08...0.6)
+                        Slider(value: bind(1), in: limits(sel).h)
                     }.frame(width: 140)
                 }
             }.frame(width: 172)
@@ -637,15 +776,6 @@ struct SettingsView: View {
         case 0:
             head(T("trackpad"))
             TrackpadEditor()
-            Card {
-                HStack(spacing: 12) {
-                    Image(systemName: "keyboard").font(.system(size: 18))
-                    Text(T("keyboard")).font(.system(size: 13, weight: .semibold))
-                    Spacer()
-                    Button { mediaKey(22) } label: { Image(systemName: "minus.circle.fill").font(.system(size: 22)) }
-                    Button { mediaKey(21) } label: { Image(systemName: "plus.circle.fill").font(.system(size: 22)) }
-                }.buttonStyle(.plain)
-            }
             Card {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(T("gestures")).font(.system(size: 14, weight: .bold))
@@ -800,10 +930,19 @@ let onClick: CGEventTapCallBack = { _, type, event, _ in
         else if a != "none" { swallowUp = true; DispatchQueue.main.async { run("three") }; return nil }
     }
     if type == .leftMouseDown && fingers.count == 1, let z = cornerZone(fingers[0]),
-       (prefs.zones[z + "_h"] ?? "none") != "none" {
+       prefs.act(z + "_h") != "none" {
         swallowUp = true
         DispatchQueue.main.async { run(z + "_h") }
         return nil
+    }
+    if type == .leftMouseDown && fingers.count == 1 && topHit(fingers[0]) {
+        let a = prefs.act("top_h")
+        // müzik çalmıyorsa tık normal çalışsın
+        if a != "none" && (live.playing || (a != "stopmusic" && a != "quitmusic")) {
+            swallowUp = true
+            DispatchQueue.main.async { run("top_h") }
+            return nil
+        }
     }
     if swallowUp && type == .leftMouseUp { swallowUp = false; return nil }
     if middleDown {
@@ -1143,11 +1282,19 @@ struct Island: View {
                 }
             }
             Spacer()
-            HStack(spacing: 8) {
-                Button { mediaKey(22) } label: { Image(systemName: "minus.circle") }
-                Image(systemName: "keyboard").foregroundColor(.gray)
-                Button { mediaKey(21) } label: { Image(systemName: "plus.circle") }
-            }.font(.system(size: 14)).buttonStyle(.plain).help(T("keyboard"))
+            Button {
+                m.hover = false
+                menuActions.openSettings()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "gearshape.fill")
+                    Text(T("settings"))
+                }
+                .font(.system(size: 11, weight: .medium))
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .background(Capsule().fill(Color.white.opacity(0.14)))
+                .contentShape(Capsule())
+            }.buttonStyle(.plain)
             Spacer()
             Text("\(T("battery")) %\(l.battery)  ·  RAM %\(l.ram)").font(.system(size: 10)).foregroundColor(.gray)
         }
