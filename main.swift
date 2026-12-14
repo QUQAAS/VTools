@@ -276,7 +276,7 @@ func T(_ k: String) -> String {
 
 let strings: [String: [String]] = [
     "songSwipe": ["Swipe: next/previous song", "Kaydır: sonraki/önceki şarkı", "Deslizar: siguiente/anterior", "Balayer : suivant/précédent", "Wischen: nächster/vorheriger Titel", "Deslizar: próxima/anterior", "Смахивание: след./пред. трек", "اسحب: التالية/السابقة", "滑动：下一首/上一首", "スワイプ：次の曲/前の曲", "स्वाइप: अगला/पिछला गाना"],
-    "stopMusic": ["Stop music", "Müziği durdur", "Detener música", "Arrêter la musique", "Musik stoppen", "Parar música", "Остановить музыку", "إيقاف الموسيقى", "停止音乐", "音楽を停止", "संगीत रोकें"],
+    "stopMusic": ["Pause/resume music", "Müziği durdur/devam ettir", "Pausar/reanudar música", "Pause/reprise de la musique", "Musik pausieren/fortsetzen", "Pausar/retomar música", "Пауза/продолжить музыку", "إيقاف الموسيقى مؤقتًا/استئنافها", "暂停/继续音乐", "音楽を一時停止/再開", "संगीत रोकें/फिर चलाएँ"],
     "quitMusic": ["Quit music app", "Müzik uygulamasını kapat", "Cerrar app de música", "Quitter l'app musique", "Musik-App beenden", "Fechar app de música", "Закрыть музыкальное приложение", "إغلاق تطبيق الموسيقى", "退出音乐应用", "音楽アプリを終了", "संगीत ऐप बंद करें"],
     "topStrip": ["Top strip", "Üst şerit", "Franja superior", "Bande supérieure", "Oberer Streifen", "Faixa superior", "Верхняя полоса", "الشريط العلوي", "顶部区域", "上部ストリップ", "ऊपरी पट्टी"],
     "bottomStrip": ["Bottom strip", "Alt şerit", "Franja inferior", "Bande inférieure", "Unterer Streifen", "Faixa inferior", "Нижняя полоса", "الشريط السفلي", "底部区域", "下部ストリップ", "निचली पट्टी"],
@@ -373,8 +373,7 @@ func run(_ zone: String) {
             model.show(T("awakeOn"))
         }
     case "app": if let a = prefs.apps[zone] { NSWorkspace.shared.open(URL(fileURLWithPath: a)) }
-    case "stopmusic":
-        if let pl = live.player { _ = script("tell application \"\(pl)\" to \(pl == "Music" ? "stop" : "pause")"); updateSong() }
+    case "stopmusic": control("playpause", 16)
     case "quitmusic":
         if let pl = live.player { _ = script("tell application \"\(pl)\" to quit"); updateSong() }
     case "volup": mediaKey(0)
@@ -642,7 +641,7 @@ func actionIcon(_ a: String) -> String {
     case "lock": return "lock.fill"
     case "spotlight": return "magnifyingglass"
     case "songswipe": return "arrow.left.arrow.right"
-    case "stopmusic": return "stop.fill"
+    case "stopmusic": return "playpause.fill"
     case "quitmusic": return "xmark.circle.fill"
     default: return "plus"
     }
@@ -973,8 +972,8 @@ let onClick: CGEventTapCallBack = { _, type, event, _ in
     }
     if type == .leftMouseDown && fingers.count == 1 && topHit(fingers[0]) && abs(fingers[0].x - 0.5) < 0.18 {
         let a = prefs.act("top_h")
-        // müzik çalmıyorsa tık normal çalışsın
-        if a != "none" && (live.playing || (a != "stopmusic" && a != "quitmusic")) {
+        // yüklü şarkı yoksa (çalan ya da duraklatılmış) tık normal çalışsın
+        if a != "none" && (live.player != nil || (a != "stopmusic" && a != "quitmusic")) {
             swallowUp = true
             DispatchQueue.main.async { run("top_h") }
             return nil
