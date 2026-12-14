@@ -3,6 +3,7 @@ import SwiftUI
 import IOKit.ps
 import EventKit
 import ServiceManagement
+import Combine
 
 final class Model: ObservableObject {
     @Published var hover = false
@@ -33,15 +34,16 @@ func mediaKey(_ key: Int) {
 }
 
 func logo(_ s: CGFloat) -> NSImage {
-    NSImage(size: NSSize(width: s, height: s), flipped: false) { _ in
+    let img = NSImage(size: NSSize(width: s, height: s), flipped: false) { _ in
         guard let c = NSGraphicsContext.current?.cgContext else { return false }
         let line = CGMutablePath()
         line.addLines(between: [CGPoint(x: s * 0.2, y: s * 0.78), CGPoint(x: s * 0.5, y: s * 0.22), CGPoint(x: s * 0.8, y: s * 0.78)])
-        let v = line.copy(strokingWithWidth: s * 0.24, lineCap: .round, lineJoin: .round, miterLimit: 10)
-        c.addPath(v); c.setFillColor(NSColor(white: 1, alpha: 0.6).cgColor); c.fillPath()
-        c.addPath(v); c.setStrokeColor(NSColor(white: 1, alpha: 0.95).cgColor); c.setLineWidth(max(s * 0.03, 0.7)); c.strokePath()
+        let v = line.copy(strokingWithWidth: s * 0.22, lineCap: .round, lineJoin: .round, miterLimit: 10)
+        c.addPath(v); c.setFillColor(NSColor.black.cgColor); c.fillPath()
         return true
     }
+    img.isTemplate = true
+    return img
 }
 
 var shotPanel: NSPanel?
@@ -51,13 +53,15 @@ func showShot(_ img: NSImage) {
     let view = VStack(alignment: .leading, spacing: 10) {
         HStack(spacing: 8) {
             Image(nsImage: logo(22))
-            Text("Screenshot").font(.headline)
+            Text(T("screenshotAct")).font(.headline)
         }
         Image(nsImage: img).resizable().scaledToFit().frame(width: 240, height: 150)
-        Text("Panoya kopyalandı, ⌘V ile yapıştır").font(.caption).foregroundColor(.secondary)
+        Text(T("copied")).font(.caption).foregroundColor(.secondary)
     }
     .padding(14)
-    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+    .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.12)))
+    .fontDesign(.rounded)
     let host = NSHostingView(rootView: view)
     let z = host.fittingSize
     let scr = NSScreen.main ?? NSScreen.screens[0]
@@ -77,7 +81,7 @@ func showShot(_ img: NSImage) {
 func screenshot() {
     if !CGPreflightScreenCaptureAccess() {
         _ = CGRequestScreenCaptureAccess()
-        model.show("Ekran Kaydı izni ver, VTools'u yeniden aç")
+        model.show(T("screenPerm"))
         return
     }
     shotPanel?.orderOut(nil)
@@ -88,7 +92,7 @@ func screenshot() {
     p.arguments = [path]
     p.terminationHandler = { _ in
         DispatchQueue.main.async {
-            guard let img = NSImage(contentsOfFile: path) else { model.show("Görüntü alınamadı"); return }
+            guard let img = NSImage(contentsOfFile: path) else { model.show(T("noImage")); return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.writeObjects([img])
             showShot(img)
@@ -128,19 +132,20 @@ func copyClip(_ c: Clip) {
     if let t = c.text { pb.setString(t, forType: .string) }
     else if let i = c.image { pb.writeObjects([i]) }
     clipPanel?.orderOut(nil); clipPanel = nil
-    model.show("Kopyalandı, ⌘V ile yapıştır")
+    model.show(T("copied"))
 }
 
 struct ClipList: View {
     @ObservedObject var h = history
+    @ObservedObject var p = prefs
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Image(nsImage: logo(22))
-                Text("Pano").font(.headline)
+                Text(T("clipboard")).font(.headline)
                 Spacer()
-                Button("Temizle") { h.items = [] }
-                Button("Kapat") { clipPanel?.orderOut(nil); clipPanel = nil }
+                Button(T("clear")) { h.items = []; clipPanel?.orderOut(nil); clipPanel = nil }
+                Button(T("close")) { clipPanel?.orderOut(nil); clipPanel = nil }
             }
             ScrollView {
                 VStack(spacing: 6) {
@@ -160,7 +165,9 @@ struct ClipList: View {
         }
         .padding(12)
         .frame(width: 320, height: 420)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+    .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.12)))
+    .fontDesign(.rounded)
     }
 }
 
@@ -204,6 +211,8 @@ final class Prefs: ObservableObject {
     @Published var corner: Double { didSet { d.set(corner, forKey: "corner") } }
     @Published var taps: Int { didSet { d.set(taps, forKey: "taps") } }
     @Published var guardMode: Int { didSet { d.set(guardMode, forKey: "guard") } }
+    @Published var lang: String { didSet { d.set(lang, forKey: "lang") } }
+    @Published var sizes: [String: [Double]] { didSet { d.set(sizes, forKey: "sizes") } }
     init() {
         zones = d.dictionary(forKey: "zones") as? [String: String] ?? ["bl": "screenshot", "left": "bright", "right": "volume", "three": "middle", "four": "clipboard"]
         apps = d.dictionary(forKey: "apps") as? [String: String] ?? [:]
@@ -212,9 +221,104 @@ final class Prefs: ObservableObject {
         corner = d.object(forKey: "corner") as? Double ?? 0.22
         taps = d.object(forKey: "taps") as? Int ?? 3
         guardMode = d.integer(forKey: "guard")
+        lang = d.string(forKey: "lang") ?? "auto"
+        sizes = d.dictionary(forKey: "sizes") as? [String: [Double]] ?? [:]
     }
 }
 let prefs = Prefs()
+
+// ---------- Diller ----------
+// Sıra: en, tr, es, fr, de, pt, ru, ar, zh, ja, hi
+struct Lang: Identifiable { let id: String; let name: String }
+let langs = [Lang(id: "en", name: "English"), Lang(id: "tr", name: "Türkçe"), Lang(id: "es", name: "Español"),
+             Lang(id: "fr", name: "Français"), Lang(id: "de", name: "Deutsch"), Lang(id: "pt", name: "Português"),
+             Lang(id: "ru", name: "Русский"), Lang(id: "ar", name: "العربية"), Lang(id: "zh", name: "中文"),
+             Lang(id: "ja", name: "日本語"), Lang(id: "hi", name: "हिन्दी")]
+
+// Mac'in dili destekleniyorsa o, değilse İngilizce
+func systemLang() -> String {
+    let c = String((Locale.preferredLanguages.first ?? "en").prefix(2))
+    return langs.contains { $0.id == c } ? c : "en"
+}
+extension Prefs {
+    var code: String { lang == "auto" ? systemLang() : lang }
+    // Bölge boyutu: genişlik ve yükseklik, trackpad'in 0...1 oranı olarak
+    func size(_ z: String) -> (w: CGFloat, h: CGFloat) {
+        if let v = sizes[z], v.count == 2 { return (CGFloat(v[0]), CGFloat(v[1])) }
+        if z == "left" || z == "right" { return (CGFloat(edge), 1.0) }
+        return (CGFloat(corner), CGFloat(corner * 1.4))
+    }
+}
+
+func T(_ k: String) -> String {
+    guard let a = strings[k] else { return k }
+    let i = langs.firstIndex { $0.id == prefs.code } ?? 0
+    return i < a.count ? a[i] : a[0]
+}
+
+let strings: [String: [String]] = [
+    "soft": ["Light tap", "Hafif dokunuş", "Toque suave", "Toucher léger", "Leichtes Tippen", "Toque leve", "Лёгкое касание", "لمسة خفيفة", "轻触", "軽くタップ", "हल्का टैप"],
+    "hard": ["Hard click", "Sert basış", "Clic fuerte", "Clic appuyé", "Fester Klick", "Clique firme", "Сильное нажатие", "ضغطة قوية", "用力按压", "強く押す", "ज़ोर से दबाएँ"],
+    "width": ["Width", "Genişlik", "Ancho", "Largeur", "Breite", "Largura", "Ширина", "العرض", "宽度", "幅", "चौड़ाई"],
+    "height": ["Height", "Yükseklik", "Alto", "Hauteur", "Höhe", "Altura", "Высота", "الارتفاع", "高度", "高さ", "ऊँचाई"],
+    "editorHint": ["Select an area and drag the dot to resize it", "Bir bölge seç, noktayı sürükleyerek boyutunu ayarla", "Elige una zona y arrastra el punto para cambiar su tamaño", "Choisissez une zone et faites glisser le point pour la redimensionner", "Bereich wählen und den Punkt zum Ändern der Größe ziehen", "Escolha uma área e arraste o ponto para redimensionar", "Выберите область и перетащите точку, чтобы изменить размер", "اختر منطقة واسحب النقطة لتغيير حجمها", "选择区域并拖动圆点调整大小", "エリアを選び、ドットをドラッグしてサイズを変更", "क्षेत्र चुनें और आकार बदलने के लिए बिंदु खींचें"],
+    "gestures": ["Gestures", "Hareketler", "Gestos", "Gestes", "Gesten", "Gestos", "Жесты", "الإيماءات", "手势", "ジェスチャー", "जेस्चर"],
+    "swipeAction": ["Swipe action", "Kaydırma işlemi", "Acción al deslizar", "Action au balayage", "Wischaktion", "Ação ao deslizar", "Действие при смахивании", "إجراء السحب", "滑动操作", "スワイプ操作", "स्वाइप क्रिया"],
+    "reset": ["Reset sizes", "Boyutları sıfırla", "Restablecer tamaños", "Réinitialiser les tailles", "Größen zurücksetzen", "Redefinir tamanhos", "Сбросить размеры", "إعادة ضبط الأحجام", "重置大小", "サイズをリセット", "आकार रीसेट करें"],
+    "settings": ["Settings", "Ayarlar", "Ajustes", "Réglages", "Einstellungen", "Ajustes", "Настройки", "الإعدادات", "设置", "設定", "सेटिंग्स"],
+    "quit": ["Quit", "Çıkış", "Salir", "Quitter", "Beenden", "Sair", "Выйти", "إنهاء", "退出", "終了", "बाहर निकलें"],
+    "clipboard": ["Clipboard", "Pano", "Portapapeles", "Presse-papiers", "Zwischenablage", "Área de transferência", "Буфер обмена", "الحافظة", "剪贴板", "クリップボード", "क्लिपबोर्ड"],
+    "clear": ["Clear", "Temizle", "Borrar", "Effacer", "Löschen", "Limpar", "Очистить", "مسح", "清除", "消去", "साफ़ करें"],
+    "close": ["Close", "Kapat", "Cerrar", "Fermer", "Schließen", "Fechar", "Закрыть", "إغلاق", "关闭", "閉じる", "बंद करें"],
+    "copied": ["Copied, paste with ⌘V", "Kopyalandı, ⌘V ile yapıştır", "Copiado, pega con ⌘V", "Copié, collez avec ⌘V", "Kopiert, mit ⌘V einfügen", "Copiado, cole com ⌘V", "Скопировано, вставьте ⌘V", "تم النسخ، الصق بـ ⌘V", "已复制，按 ⌘V 粘贴", "コピーしました。⌘V で貼り付け", "कॉपी हो गया, ⌘V से पेस्ट करें"],
+    "screenPerm": ["Allow Screen Recording, then reopen VTools", "Ekran Kaydı izni ver, VTools'u yeniden aç", "Permite la grabación de pantalla y reabre VTools", "Autorisez l'enregistrement de l'écran puis rouvrez VTools", "Bildschirmaufnahme erlauben und VTools neu öffnen", "Permita a gravação de tela e reabra o VTools", "Разрешите запись экрана и перезапустите VTools", "اسمح بتسجيل الشاشة ثم أعد فتح VTools", "请允许屏幕录制，然后重新打开 VTools", "画面収録を許可して VTools を再起動してください", "स्क्रीन रिकॉर्डिंग की अनुमति दें और VTools फिर खोलें"],
+    "noImage": ["Couldn't capture the image", "Görüntü alınamadı", "No se pudo capturar la imagen", "Impossible de capturer l'image", "Bild konnte nicht aufgenommen werden", "Não foi possível capturar a imagem", "Не удалось сделать снимок", "تعذّر التقاط الصورة", "无法截取图像", "画像を取得できませんでした", "छवि नहीं ली जा सकी"],
+    "awakeOff": ["Keep awake is off", "Uyanık tutma kapalı", "Mantener activo desactivado", "Maintien éveillé désactivé", "Wachhalten ist aus", "Manter ativo desativado", "Режим бодрствования выключен", "تم إيقاف إبقاء الجهاز نشطًا", "已关闭保持唤醒", "スリープ防止オフ", "जागृत रखना बंद"],
+    "awakeOn": ["Mac will stay awake", "Mac uyanık kalacak", "El Mac permanecerá activo", "Le Mac restera éveillé", "Der Mac bleibt wach", "O Mac ficará ativo", "Mac не будет засыпать", "سيبقى الـ Mac نشطًا", "Mac 将保持唤醒", "Mac はスリープしません", "Mac जागता रहेगा"],
+    "noTrackpad": ["Couldn't read the trackpad", "Trackpad okunamadı", "No se pudo leer el trackpad", "Impossible de lire le trackpad", "Trackpad nicht lesbar", "Não foi possível ler o trackpad", "Не удалось считать трекпад", "تعذّرت قراءة لوحة اللمس", "无法读取触控板", "トラックパッドを読み取れません", "ट्रैकपैड नहीं पढ़ा जा सका"],
+    "accPerm": ["Allow Accessibility, then reopen", "Erişilebilirlik izni ver, yeniden aç", "Permite Accesibilidad y reabre la app", "Autorisez l'accessibilité puis rouvrez l'app", "Bedienungshilfen erlauben und neu öffnen", "Permita Acessibilidade e reabra o app", "Разрешите универсальный доступ и перезапустите", "اسمح بإمكانية الوصول ثم أعد فتح التطبيق", "请允许辅助功能，然后重新打开", "アクセシビリティを許可して再起動してください", "एक्सेसिबिलिटी की अनुमति दें और फिर खोलें"],
+    "timeUp": ["Time's up", "Süre doldu", "Se acabó el tiempo", "Temps écoulé", "Zeit abgelaufen", "Tempo esgotado", "Время вышло", "انتهى الوقت", "时间到", "時間です", "समय समाप्त"],
+    "noEvents": ["No upcoming events", "Yaklaşan etkinlik yok", "Sin eventos próximos", "Aucun événement à venir", "Keine anstehenden Termine", "Nenhum evento próximo", "Нет предстоящих событий", "لا أحداث قادمة", "没有即将到来的事件", "予定はありません", "कोई आगामी इवेंट नहीं"],
+    "allDay": ["all day", "tüm gün", "todo el día", "toute la journée", "ganztägig", "dia inteiro", "весь день", "طوال اليوم", "全天", "終日", "पूरे दिन"],
+    "battery": ["Battery", "Pil", "Batería", "Batterie", "Akku", "Bateria", "Заряд", "البطارية", "电池", "バッテリー", "बैटरी"],
+    "min": ["min", "dk", "min", "min", "Min.", "min", "мин", "د", "分钟", "分", "मिनट"],
+    "cancel": ["Cancel", "İptal", "Cancelar", "Annuler", "Abbrechen", "Cancelar", "Отмена", "إلغاء", "取消", "キャンセル", "रद्द करें"],
+    "noMusic": ["Nothing playing", "Müzik çalmıyor", "Nada en reproducción", "Rien en lecture", "Keine Wiedergabe", "Nada tocando", "Ничего не играет", "لا يوجد تشغيل", "未在播放", "再生していません", "कुछ नहीं बज रहा"],
+    "keyboard": ["Keyboard backlight", "Klavye parlaklığı", "Luz del teclado", "Rétroéclairage du clavier", "Tastaturbeleuchtung", "Luz do teclado", "Подсветка клавиатуры", "إضاءة لوحة المفاتيح", "键盘背光", "キーボードの明るさ", "कीबोर्ड बैकलाइट"],
+    "topLeft": ["Top left", "Sol üst", "Arriba izquierda", "Haut gauche", "Oben links", "Superior esquerdo", "Сверху слева", "أعلى اليسار", "左上", "左上", "ऊपर बाएँ"],
+    "topRight": ["Top right", "Sağ üst", "Arriba derecha", "Haut droit", "Oben rechts", "Superior direito", "Сверху справа", "أعلى اليمين", "右上", "右上", "ऊपर दाएँ"],
+    "leftEdge": ["Left edge", "Sol kenar", "Borde izquierdo", "Bord gauche", "Linker Rand", "Borda esquerda", "Левый край", "الحافة اليسرى", "左边缘", "左端", "बायाँ किनारा"],
+    "rightEdge": ["Right edge", "Sağ kenar", "Borde derecho", "Bord droit", "Rechter Rand", "Borda direita", "Правый край", "الحافة اليمنى", "右边缘", "右端", "दायाँ किनारा"],
+    "bottomLeft": ["Bottom left", "Sol alt", "Abajo izquierda", "Bas gauche", "Unten links", "Inferior esquerdo", "Снизу слева", "أسفل اليسار", "左下", "左下", "नीचे बाएँ"],
+    "bottomRight": ["Bottom right", "Sağ alt", "Abajo derecha", "Bas droit", "Unten rechts", "Inferior direito", "Снизу справа", "أسفل اليمين", "右下", "右下", "नीचे दाएँ"],
+    "threeTap": ["3-finger click", "3 parmak tık", "Clic con 3 dedos", "Clic à 3 doigts", "3-Finger-Klick", "Clique com 3 dedos", "Клик тремя пальцами", "نقر بثلاث أصابع", "三指点按", "3本指クリック", "तीन उंगली क्लिक"],
+    "fourTap": ["4-finger double tap", "4 parmak çift dokunuş", "Doble toque con 4 dedos", "Double toucher à 4 doigts", "4-Finger-Doppeltipp", "Toque duplo com 4 dedos", "Двойное касание четырьмя пальцами", "نقرتان بأربعة أصابع", "四指双击", "4本指ダブルタップ", "चार उंगली डबल टैप"],
+    "none": ["None", "Boş", "Ninguna", "Aucune", "Keine", "Nenhuma", "Нет", "لا شيء", "无", "なし", "कोई नहीं"],
+    "volume": ["Volume", "Ses", "Volumen", "Volume", "Lautstärke", "Volume", "Громкость", "مستوى الصوت", "音量", "音量", "आवाज़"],
+    "brightness": ["Brightness", "Parlaklık", "Brillo", "Luminosité", "Helligkeit", "Brilho", "Яркость", "السطوع", "亮度", "明るさ", "चमक"],
+    "screenshotAct": ["Screenshot", "Ekran görüntüsü", "Captura de pantalla", "Capture d'écran", "Bildschirmfoto", "Captura de tela", "Снимок экрана", "لقطة الشاشة", "截屏", "スクリーンショット", "स्क्रीनशॉट"],
+    "playPause": ["Play/Pause", "Oynat/Durdur", "Reproducir/Pausar", "Lecture/Pause", "Wiedergabe/Pause", "Reproduzir/Pausar", "Пуск/Пауза", "تشغيل/إيقاف مؤقت", "播放/暂停", "再生/一時停止", "चलाएँ/रोकें"],
+    "nextSong": ["Next song", "Sonraki şarkı", "Siguiente canción", "Chanson suivante", "Nächster Titel", "Próxima música", "Следующий трек", "الأغنية التالية", "下一首", "次の曲", "अगला गाना"],
+    "mute": ["Mute", "Sessize al", "Silenciar", "Couper le son", "Stummschalten", "Silenciar", "Без звука", "كتم الصوت", "静音", "ミュート", "म्यूट करें"],
+    "displayOff": ["Turn off display", "Ekranı kapat", "Apagar pantalla", "Éteindre l'écran", "Bildschirm ausschalten", "Desligar a tela", "Выключить экран", "إطفاء الشاشة", "关闭显示器", "ディスプレイをオフ", "स्क्रीन बंद करें"],
+    "keepAwake": ["Keep awake", "Uyanık tut", "Mantener activo", "Rester éveillé", "Wach halten", "Manter ativo", "Не засыпать", "إبقاء نشطًا", "保持唤醒", "スリープ防止", "जागृत रखें"],
+    "openApp": ["Open app…", "Uygulama aç…", "Abrir app…", "Ouvrir une app…", "App öffnen…", "Abrir app…", "Открыть приложение…", "فتح تطبيق…", "打开应用…", "アプリを開く…", "ऐप खोलें…"],
+    "middleClick": ["Middle click", "Orta tık", "Clic central", "Clic central", "Mittelklick", "Clique do meio", "Средняя кнопка", "النقر الأوسط", "中键点按", "中クリック", "मध्य क्लिक"],
+    "trackpad": ["Trackpad", "Trackpad", "Trackpad", "Trackpad", "Trackpad", "Trackpad", "Трекпад", "لوحة اللمس", "触控板", "トラックパッド", "ट्रैकपैड"],
+    "sensitivity": ["Sensitivity", "Hassasiyet", "Sensibilidad", "Sensibilité", "Empfindlichkeit", "Sensibilidade", "Чувствительность", "الحساسية", "灵敏度", "感度", "संवेदनशीलता"],
+    "about": ["About", "Hakkında", "Acerca de", "À propos", "Info", "Sobre", "О программе", "حول", "关于", "情報", "जानकारी"],
+    "language": ["Language", "Dil", "Idioma", "Langue", "Sprache", "Idioma", "Язык", "اللغة", "语言", "言語", "भाषा"],
+    "langAuto": ["Automatic (Mac language)", "Otomatik (Mac dili)", "Automático (idioma del Mac)", "Automatique (langue du Mac)", "Automatisch (Mac-Sprache)", "Automático (idioma do Mac)", "Автоматически (язык Mac)", "تلقائي (لغة الـ Mac)", "自动（跟随 Mac 语言）", "自動（Macの言語）", "स्वचालित (Mac की भाषा)"],
+    "sliderSpeed": ["Volume/brightness: fast ↔ slow", "Ses/parlaklık: hızlı ↔ yavaş", "Volumen/brillo: rápido ↔ lento", "Volume/luminosité : rapide ↔ lent", "Lautstärke/Helligkeit: schnell ↔ langsam", "Volume/brilho: rápido ↔ lento", "Громкость/яркость: быстро ↔ медленно", "الصوت/السطوع: سريع ↔ بطيء", "音量/亮度：快 ↔ 慢", "音量/明るさ：速い ↔ 遅い", "आवाज़/चमक: तेज़ ↔ धीमा"],
+    "sliderEdge": ["Edge width", "Kenar genişliği", "Ancho del borde", "Largeur du bord", "Randbreite", "Largura da borda", "Ширина края", "عرض الحافة", "边缘宽度", "端の幅", "किनारे की चौड़ाई"],
+    "sliderCorner": ["Corner size", "Köşe büyüklüğü", "Tamaño de esquina", "Taille du coin", "Eckengröße", "Tamanho do canto", "Размер угла", "حجم الزاوية", "角落大小", "コーナーの大きさ", "कोने का आकार"],
+    "tapsCount": ["Taps on corner", "Köşeye dokunma sayısı", "Toques en la esquina", "Appuis sur le coin", "Tipps auf die Ecke", "Toques no canto", "Касаний по углу", "عدد النقرات على الزاوية", "点按角落次数", "コーナーのタップ回数", "कोने पर टैप की संख्या"],
+    "edgeLock": ["Edge lock", "Kenar kilidi", "Bloqueo de borde", "Verrouillage du bord", "Randsperre", "Bloqueio de borda", "Блокировка края", "قفل الحافة", "边缘锁定", "端のロック", "किनारा लॉक"],
+    "guard0": ["Wait briefly, then swipe", "Kısa bekle, sonra kaydır", "Espera un poco y desliza", "Patientez puis balayez", "Kurz warten, dann wischen", "Espere um pouco e deslize", "Подождите и проведите", "انتظر قليلًا ثم اسحب", "稍等后滑动", "少し待ってからスワイプ", "थोड़ा रुकें, फिर स्वाइप करें"],
+    "guard1": ["While holding Fn", "Fn basılıyken", "Mientras pulsas Fn", "En maintenant Fn", "Bei gedrückter Fn-Taste", "Segurando Fn", "При нажатой Fn", "أثناء الضغط على Fn", "按住 Fn 时", "Fn を押している間", "Fn दबाए रखते हुए"],
+    "guard2": ["No lock", "Kilit yok", "Sin bloqueo", "Aucun verrouillage", "Keine Sperre", "Sem bloqueio", "Без блокировки", "بدون قفل", "无锁定", "ロックなし", "कोई लॉक नहीं"],
+    "login": ["Launch at login", "Mac açılınca başlat", "Abrir al iniciar sesión", "Lancer à l'ouverture de session", "Beim Anmelden starten", "Abrir ao iniciar sessão", "Запускать при входе", "التشغيل عند تسجيل الدخول", "登录时启动", "ログイン時に起動", "लॉगिन पर शुरू करें"],
+]
 
 var awake: Process?
 func run(_ zone: String) {
@@ -227,25 +331,40 @@ func run(_ zone: String) {
     case "mission": NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Mission Control.app"))
     case "sleep": _ = try? Process.run(URL(fileURLWithPath: "/usr/bin/pmset"), arguments: ["displaysleepnow"])
     case "awake":
-        if let p = awake { p.terminate(); awake = nil; model.show("Uyanık tutma kapalı") }
+        if let p = awake { p.terminate(); awake = nil; model.show(T("awakeOff")) }
         else {
             awake = try? Process.run(URL(fileURLWithPath: "/usr/bin/caffeinate"), arguments: ["-di", "-w", "\(getpid())"])
-            model.show("Mac uyanık kalacak")
+            model.show(T("awakeOn"))
         }
     case "app": if let a = prefs.apps[zone] { NSWorkspace.shared.open(URL(fileURLWithPath: a)) }
     default: break
     }
 }
 
+func cornerZone(_ p: CGPoint) -> String? {
+    for z in ["tl", "tr", "bl", "br"] {
+        let sz = prefs.size(z)
+        let inX = z.hasSuffix("l") ? p.x < sz.w : p.x > 1 - sz.w
+        let inY = z.hasPrefix("b") ? p.y < sz.h : p.y > 1 - sz.h
+        if inX && inY { return z }
+    }
+    return nil
+}
+
+func edgeHit(_ p: CGPoint) -> Bool {
+    let l = prefs.size("left"), r = prefs.size("right")
+    if p.x < l.w && abs(p.y - 0.5) < l.h / 2 { return true }
+    if p.x > 1 - r.w && abs(p.y - 0.5) < r.h / 2 { return true }
+    return false
+}
+
 var cornerStart: (time: Date, zone: String, point: CGPoint)? = nil
 var lastZone = ""
 func cornerTap(_ pts: [CGPoint]) {
     if pts.count == 1 {
-        let p = pts[0], c = prefs.corner
+        let p = pts[0]
         if fingers.isEmpty {
-            let x = p.x < c ? "l" : (p.x > 1 - c ? "r" : "")
-            let y = p.y < c * 1.4 ? "b" : (p.y > 1 - c * 1.4 ? "t" : "")
-            cornerStart = x.isEmpty || y.isEmpty ? nil : (Date(), y + x, p)
+            if let z = cornerZone(p) { cornerStart = (Date(), z, p) } else { cornerStart = nil }
         } else if let s = cornerStart, hypot(p.x - s.point.x, p.y - s.point.y) > 0.06 { cornerStart = nil }
     } else if pts.isEmpty, let s = cornerStart {
         cornerStart = nil
@@ -263,7 +382,7 @@ var frozen = CGPoint.zero
 func edgeSwipe(_ pts: [CGPoint]) {
     guard pts.count == 1, let p = pts.first else { edgeStart = nil; armed = false; return }
     if fingers.isEmpty {
-        edgeStart = (p.x < prefs.edge || p.x > 1 - prefs.edge) ? p : nil
+        edgeStart = edgeHit(p) ? p : nil
         edgeSince = Date(); armed = false
         return
     }
@@ -306,11 +425,11 @@ struct ZonePicker: View {
     let title: String
     var body: some View {
         let edge = zone == "left" || zone == "right"
-        var list = edge ? [("none", "Boş"), ("volume", "Ses"), ("bright", "Parlaklık")]
-            : [("none", "Boş"), ("screenshot", "Ekran görüntüsü"), ("clipboard", "Pano"), ("playpause", "Oynat/Durdur"),
-               ("next", "Sonraki şarkı"), ("mute", "Sessize al"), ("mission", "Mission Control"), ("sleep", "Ekranı kapat"),
-               ("awake", "Uyanık tut"), ("app", "Uygulama aç…")]
-        if zone == "three" { list.append(("middle", "Orta tık")) }
+        var list = edge ? [("none", T("none")), ("volume", T("volume")), ("bright", T("brightness"))]
+            : [("none", T("none")), ("screenshot", T("screenshotAct")), ("clipboard", T("clipboard")), ("playpause", T("playPause")),
+               ("next", T("nextSong")), ("mute", T("mute")), ("mission", "Mission Control"), ("sleep", T("displayOff")),
+               ("awake", T("keepAwake")), ("app", T("openApp"))]
+        if zone == "three" { list.append(("middle", T("middleClick"))) }
         return VStack(spacing: 2) {
             Text(title).font(.caption2).foregroundColor(.secondary)
             Picker("", selection: Binding(get: { p.zones[zone] ?? "none" }, set: { v in
@@ -325,48 +444,243 @@ struct ZonePicker: View {
     }
 }
 
+struct Card<C: View>: View {
+    let content: C
+    init(@ViewBuilder _ c: () -> C) { content = c() }
+    var body: some View {
+        content.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+func actionIcon(_ a: String) -> String {
+    switch a {
+    case "screenshot": return "camera.viewfinder"
+    case "clipboard": return "doc.on.clipboard"
+    case "playpause": return "playpause.fill"
+    case "next": return "forward.fill"
+    case "mute": return "speaker.slash.fill"
+    case "mission": return "rectangle.3.group"
+    case "sleep": return "moon.fill"
+    case "awake": return "cup.and.saucer.fill"
+    case "app": return "square.grid.2x2"
+    case "volume": return "speaker.wave.2.fill"
+    case "bright": return "sun.max.fill"
+    default: return "plus"
+    }
+}
+
+// Trackpad'in görseli: bölgeye tıkla, noktayı sürükleyip boyutunu ayarla
+struct TrackpadEditor: View {
+    @ObservedObject var p = prefs
+    @State var sel = "bl"
+    let W: CGFloat = 330
+    let H: CGFloat = 206
+    let all = ["left", "right", "tl", "tr", "bl", "br"]
+
+    func title(_ z: String) -> String {
+        ["tl": T("topLeft"), "tr": T("topRight"), "bl": T("bottomLeft"), "br": T("bottomRight"),
+         "left": T("leftEdge"), "right": T("rightEdge")][z] ?? z
+    }
+    func rect(_ z: String) -> CGRect {
+        let sz = p.size(z)
+        let w = sz.w * W, h = sz.h * H
+        switch z {
+        case "tl": return CGRect(x: 0, y: 0, width: w, height: h)
+        case "tr": return CGRect(x: W - w, y: 0, width: w, height: h)
+        case "bl": return CGRect(x: 0, y: H - h, width: w, height: h)
+        case "br": return CGRect(x: W - w, y: H - h, width: w, height: h)
+        case "left": return CGRect(x: 0, y: (H - h) / 2, width: w, height: h)
+        default: return CGRect(x: W - w, y: (H - h) / 2, width: w, height: h)
+        }
+    }
+    func handle(_ z: String) -> CGPoint {
+        let r = rect(z)
+        switch z {
+        case "tl": return CGPoint(x: r.maxX, y: r.maxY)
+        case "tr": return CGPoint(x: r.minX, y: r.maxY)
+        case "bl": return CGPoint(x: r.maxX, y: r.minY)
+        case "br": return CGPoint(x: r.minX, y: r.minY)
+        case "left": return CGPoint(x: r.maxX, y: r.minY)
+        default: return CGPoint(x: r.minX, y: r.minY)
+        }
+    }
+    func resize(_ z: String, _ pt: CGPoint) {
+        let isEdge = z == "left" || z == "right"
+        let w = ["tl", "bl", "left"].contains(z) ? pt.x / W : (W - pt.x) / W
+        let h: CGFloat
+        if isEdge { h = 1 - 2 * pt.y / H }
+        else { h = z.hasPrefix("t") ? pt.y / H : (H - pt.y) / H }
+        p.sizes[z] = [Double(min(max(w, isEdge ? 0.03 : 0.08), isEdge ? 0.3 : 0.5)),
+                      Double(min(max(h, isEdge ? 0.15 : 0.08), isEdge ? 1 : 0.6))]
+    }
+    func bind(_ idx: Int) -> Binding<Double> {
+        Binding(get: { let v = p.size(sel); return Double(idx == 0 ? v.w : v.h) },
+                set: { n in let v = p.size(sel); p.sizes[sel] = idx == 0 ? [n, Double(v.h)] : [Double(v.w), n] })
+    }
+    var body: some View {
+        let isEdge = sel == "left" || sel == "right"
+        HStack(alignment: .top, spacing: 18) {
+            VStack(alignment: .leading, spacing: 8) {
+                ZStack(alignment: .topLeading) {
+                    RoundedRectangle(cornerRadius: 22).fill(Color.primary.opacity(0.05))
+                    RoundedRectangle(cornerRadius: 22).stroke(Color.primary.opacity(0.2), lineWidth: 1.5)
+                    ForEach(all, id: \.self) { z in
+                        let r = rect(z)
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(sel == z ? 0.45 : 0.16))
+                            RoundedRectangle(cornerRadius: 10).stroke(Color.accentColor.opacity(sel == z ? 1 : 0.45), lineWidth: sel == z ? 2 : 1)
+                            Image(systemName: actionIcon(p.zones[z] ?? "none")).font(.system(size: 13, weight: .semibold))
+                        }
+                        .frame(width: r.width, height: r.height)
+                        .position(x: r.midX, y: r.midY)
+                        .onTapGesture { sel = z }
+                    }
+                    Circle().fill(Color.white)
+                        .overlay(Circle().stroke(Color.accentColor, lineWidth: 3))
+                        .frame(width: 16, height: 16)
+                        .position(handle(sel))
+                        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("pad")).onChanged { resize(sel, $0.location) })
+                }
+                .coordinateSpace(name: "pad")
+                .frame(width: W, height: H)
+                Text(T("editorHint")).font(.system(size: 11)).foregroundColor(.secondary).frame(width: W, alignment: .leading)
+                Button(T("reset")) { p.sizes = [:] }.buttonStyle(.link).font(.system(size: 11))
+            }
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(title(sel)).font(.system(size: 15, weight: .bold))
+                    if isEdge { ZonePicker(zone: sel, title: T("swipeAction")) }
+                    else {
+                        ZonePicker(zone: sel, title: T("soft"))
+                        ZonePicker(zone: sel + "_h", title: T("hard"))
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(T("width")).font(.system(size: 10)).foregroundColor(.secondary)
+                        Slider(value: bind(0), in: isEdge ? 0.03...0.3 : 0.08...0.5)
+                        Text(T("height")).font(.system(size: 10)).foregroundColor(.secondary)
+                        Slider(value: bind(1), in: isEdge ? 0.15...1 : 0.08...0.6)
+                    }.frame(width: 140)
+                }
+            }.frame(width: 172)
+        }
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var p = prefs
     @State var login = SMAppService.mainApp.status == .enabled
-    var body: some View {
-        TabView {
-            VStack(spacing: 14) {
-                VStack {
-                    HStack { ZonePicker(zone: "tl", title: "Sol üst"); Spacer(); ZonePicker(zone: "tr", title: "Sağ üst") }
-                    Spacer()
-                    HStack { ZonePicker(zone: "left", title: "Sol kenar"); Spacer(); ZonePicker(zone: "right", title: "Sağ kenar") }
-                    Spacer()
-                    HStack { ZonePicker(zone: "bl", title: "Sol alt"); Spacer(); ZonePicker(zone: "br", title: "Sağ alt") }
+    @State var tab = 0
+
+    func side(_ i: Int, _ icon: String, _ t: String) -> some View {
+        Button { tab = i } label: {
+            HStack(spacing: 8) {
+                Image(systemName: icon).frame(width: 18)
+                Text(t)
+                Spacer()
+            }
+            .font(.system(size: 13, weight: .medium))
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 9).fill(tab == i ? Color.accentColor.opacity(0.28) : Color.clear))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+    func langChip(_ id: String, _ name: String) -> some View {
+        Button { p.lang = id } label: {
+            HStack {
+                Text(name).font(.system(size: 13, weight: .medium))
+                Spacer()
+                if p.lang == id { Image(systemName: "checkmark.circle.fill").foregroundColor(.accentColor) }
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 10).fill(p.lang == id ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.06)))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+    func head(_ t: String) -> some View { Text(t).font(.system(size: 22, weight: .bold)) }
+
+    @ViewBuilder var content: some View {
+        switch tab {
+        case 0:
+            head(T("trackpad"))
+            TrackpadEditor()
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(T("gestures")).font(.system(size: 14, weight: .bold))
+                    HStack(spacing: 24) {
+                        ZonePicker(zone: "three", title: T("threeTap"))
+                        ZonePicker(zone: "four", title: T("fourTap"))
+                    }
                 }
-                .padding(14).frame(width: 460, height: 270)
-                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 18))
-                HStack(spacing: 30) { ZonePicker(zone: "three", title: "3 parmak tık"); ZonePicker(zone: "four", title: "4 parmak çift dokunuş") }
-            }.tabItem { Text("Trackpad") }
-            Form {
-                Slider(value: $p.step, in: 0.02...0.18) { Text("Ses/parlaklık: hızlı ↔ yavaş") }
-                Slider(value: $p.edge, in: 0.03...0.12) { Text("Kenar genişliği") }
-                Slider(value: $p.corner, in: 0.12...0.32) { Text("Köşe büyüklüğü") }
-                Stepper("Köşeye dokunma sayısı: \(p.taps)", value: $p.taps, in: 2...4)
-                Picker("Kenar kilidi", selection: $p.guardMode) {
-                    Text("Kısa bekle, sonra kaydır").tag(0)
-                    Text("Fn basılıyken").tag(1)
-                    Text("Kilit yok").tag(2)
+            }
+        case 1:
+            head(T("sensitivity"))
+            Card {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(T("sliderSpeed")).font(.system(size: 12))
+                    Slider(value: $p.step, in: 0.02...0.18)
                 }
-                Toggle("Mac açılınca başlat", isOn: Binding(get: { login }, set: { v in
+            }
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    Stepper("\(T("tapsCount")): \(p.taps)", value: $p.taps, in: 2...4)
+                    Picker(T("edgeLock"), selection: $p.guardMode) {
+                        Text(T("guard0")).tag(0)
+                        Text(T("guard1")).tag(1)
+                        Text(T("guard2")).tag(2)
+                    }
+                }
+            }
+            Card {
+                Toggle(T("login"), isOn: Binding(get: { login }, set: { v in
                     if v { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
                     login = SMAppService.mainApp.status == .enabled
                 }))
-            }.padding(20).tabItem { Text("Hassasiyet") }
-            VStack(spacing: 10) {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 80, height: 80)
-                Text("VTools").font(.title.bold())
-                Text("Developer: Vefa Çiftçi")
-                Link("github.com/QUQAAS", destination: URL(string: "https://github.com/QUQAAS/")!)
-                if let r = Bundle.main.object(forInfoDictionaryKey: "RepoURL") as? String, let u = URL(string: r) {
-                    Link("GitHub Repository", destination: u)
-                }
-            }.tabItem { Text("About") }
-        }.padding(16).frame(width: 520, height: 430)
+            }
+        case 2:
+            head(T("language"))
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
+                langChip("auto", T("langAuto"))
+                ForEach(langs) { langChip($0.id, $0.name) }
+            }
+        default:
+            head(T("about"))
+            Card {
+                VStack(spacing: 8) {
+                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72)
+                    Text("VTools").font(.system(size: 22, weight: .bold))
+                    Text("Developer: Vefa Çiftçi")
+                    Link("github.com/QUQAAS", destination: URL(string: "https://github.com/QUQAAS/")!)
+                    if let r = Bundle.main.object(forInfoDictionaryKey: "RepoURL") as? String, let u = URL(string: r) {
+                        Link("GitHub Repository", destination: u)
+                    }
+                }.frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Image(nsImage: logo(24))
+                    Text("VTools").font(.system(size: 18, weight: .bold))
+                }.padding(.bottom, 14).padding(.leading, 6)
+                side(0, "hand.point.up.left.fill", T("trackpad"))
+                side(1, "slider.horizontal.3", T("sensitivity"))
+                side(2, "globe", T("language"))
+                side(3, "info.circle", T("about"))
+                Spacer()
+            }
+            .padding(14).frame(width: 190)
+            .background(Color.primary.opacity(0.04))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) { content }
+                    .padding(24).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .frame(width: 780, height: 560)
+        .fontDesign(.rounded)
     }
 }
 
@@ -375,8 +689,9 @@ final class MenuActions: NSObject {
     @objc func openSettings() {
         if settingsWindow == nil {
             let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()))
-            w.title = "VTools Ayarlar"
+            w.title = "VTools " + T("settings")
             w.isReleasedWhenClosed = false
+            w.titlebarAppearsTransparent = true
             settingsWindow = w
         }
         NSApp.activate(ignoringOtherApps: true)
@@ -412,7 +727,7 @@ var devices: CFArray?
 func startTrackpad() {
     guard let lib = dlopen("/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport", RTLD_NOW),
           let a = dlsym(lib, "MTDeviceCreateList"), let b = dlsym(lib, "MTRegisterContactFrameCallback"),
-          let c = dlsym(lib, "MTDeviceStart") else { model.show("Trackpad okunamadı"); return }
+          let c = dlsym(lib, "MTDeviceStart") else { model.show(T("noTrackpad")); return }
     let list = unsafeBitCast(a, to: CreateList.self)().takeRetainedValue()
     devices = list
     for i in 0..<CFArrayGetCount(list) {
@@ -433,6 +748,12 @@ let onClick: CGEventTapCallBack = { _, type, event, _ in
         if a == "middle" { middleDown = true }
         else if a != "none" { swallowUp = true; DispatchQueue.main.async { run("three") }; return nil }
     }
+    if type == .leftMouseDown && fingers.count == 1, let z = cornerZone(fingers[0]),
+       (prefs.zones[z + "_h"] ?? "none") != "none" {
+        swallowUp = true
+        DispatchQueue.main.async { run(z + "_h") }
+        return nil
+    }
     if swallowUp && type == .leftMouseUp { swallowUp = false; return nil }
     if middleDown {
         if type == .leftMouseUp { middleDown = false }
@@ -447,19 +768,28 @@ func startClicks() {
         .reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
     tapPort = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
         options: .defaultTap, eventsOfInterest: mask, callback: onClick, userInfo: nil)
-    guard let t = tapPort else { model.show("Erişilebilirlik izni ver, yeniden aç"); return }
+    guard let t = tapPort else { model.show(T("accPerm")); return }
     CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, t, 0), .commonModes)
 }
 
+struct Ev: Identifiable {
+    let id = UUID()
+    let date: Date
+    let allDay: Bool
+    let title: String
+    let color: Color
+}
 final class Live: ObservableObject {
     @Published var title: String? = nil
     @Published var artist = ""
     @Published var player: String? = nil
     @Published var playing = false
     @Published var position = 0.0
+    var positionDate = Date()
     @Published var duration = 1.0
-    @Published var events: [String] = []
-    @Published var cover: NSImage? = nil
+    @Published var events: [Ev] = []
+    @Published var cover: NSImage? = nil { didSet { tint = coverColor(cover) } }
+    @Published var tint = Color.gray
     @Published var timerEnd: Date? = nil
     @Published var battery = 0
     @Published var ram = 0
@@ -487,6 +817,7 @@ func updateSong() {
         guard a.count == 5 else { continue }
         live.player = name; live.title = a[0]; live.artist = a[1]
         live.position = Double(a[2]) ?? 0
+        live.positionDate = Date()
         live.duration = max((Double(a[3]) ?? 1) / (name == "Spotify" ? 1000 : 1), 1)
         live.playing = a[4] == "true"
         let key = a[0] + a[1]
@@ -519,9 +850,7 @@ func updateCalendar() {
     let end = Calendar.current.startOfDay(for: now).addingTimeInterval(172800)
     let list = store.events(matching: store.predicateForEvents(withStart: now, end: end, calendars: nil))
     live.events = list.sorted { $0.startDate < $1.startDate }.prefix(3).map { e in
-        let day = Calendar.current.isDateInToday(e.startDate) ? "Bugün" : "Yarın"
-        let time = e.isAllDay ? "tüm gün" : e.startDate.formatted(date: .omitted, time: .shortened)
-        return "\(day) \(time)  \(e.title ?? "")"
+        Ev(date: e.startDate, allDay: e.isAllDay, title: e.title ?? "", color: Color(nsColor: e.calendar.color))
     }
 }
 
@@ -545,7 +874,7 @@ func updateStats() {
     if let e = live.timerEnd, e <= Date() {
         live.timerEnd = nil
         NSSound(named: "Glass")?.play()
-        model.show("Süre doldu")
+        model.show(T("timeUp"))
     }
 }
 
@@ -579,30 +908,210 @@ struct Wave: View {
     }
 }
 
+func fmtTime(_ s: Double) -> String {
+    let t = Int(max(s, 0))
+    return String(format: "%d:%02d", t / 60, t % 60)
+}
+
+func seek(to t: Double) {
+    live.position = t
+    live.positionDate = Date()
+    control("set player position to \(Int(t))")
+}
+
+func seek(by d: Double) {
+    let now = live.position + (live.playing ? Date().timeIntervalSince(live.positionDate) : 0)
+    seek(to: min(max(now + d, 0), live.duration))
+}
+
+func fmtDate(_ d: Date, pattern: String? = nil, date: DateFormatter.Style = .none, time: DateFormatter.Style = .none, rel: Bool = false) -> String {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: prefs.code)
+    if let p = pattern { f.dateFormat = p }
+    else { f.dateStyle = date; f.timeStyle = time; f.doesRelativeDateFormatting = rel }
+    return f.string(from: d)
+}
+
+func weekdaySymbols() -> [String] {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: prefs.code)
+    let s = f.veryShortStandaloneWeekdaySymbols ?? ["S", "M", "T", "W", "T", "F", "S"]
+    let first = Calendar.current.firstWeekday - 1
+    return (0..<7).map { s[(first + $0) % 7] }
+}
+
+struct Cover: View {
+    @ObservedObject var l = live
+    var body: some View {
+        Group {
+            if let c = l.cover { Image(nsImage: c).resizable() }
+            else { Image(systemName: "music.note").foregroundColor(.gray) }
+        }
+    }
+}
+
+// İnce ilerleme çubuğu: solda geçen, sağda kalan süre
+struct ProgressBar: View {
+    @ObservedObject var l = live
+    @State var drag: Double? = nil
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+            let cur = l.position + (l.playing ? ctx.date.timeIntervalSince(l.positionDate) : 0)
+            let pos = drag ?? min(max(cur, 0), l.duration)
+            HStack(spacing: 6) {
+                Text(fmtTime(pos)).frame(width: 36, alignment: .leading)
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.2)).frame(height: 4)
+                        Capsule().fill(Color.white).frame(width: g.size.width * CGFloat(pos / max(l.duration, 1)), height: 4)
+                    }
+                    .frame(width: g.size.width, height: g.size.height, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0)
+                        .onChanged { drag = Double(min(max($0.location.x / g.size.width, 0), 1)) * l.duration }
+                        .onEnded { v in
+                            let t = Double(min(max(v.location.x / g.size.width, 0), 1)) * l.duration
+                            drag = nil
+                            seek(to: t)
+                        })
+                }.frame(height: 12)
+                Text("-" + fmtTime(l.duration - pos)).frame(width: 40, alignment: .trailing)
+            }
+            .font(.system(size: 10).monospacedDigit()).foregroundColor(.gray)
+        }
+    }
+}
+
+struct MonthGrid: View {
+    @ObservedObject var p = prefs
+    var body: some View {
+        let cal = Calendar.current
+        let now = Date()
+        let start = cal.date(from: cal.dateComponents([.year, .month], from: now)) ?? now
+        let n = cal.range(of: .day, in: .month, for: start)?.count ?? 30
+        let lead = (cal.component(.weekday, from: start) - cal.firstWeekday + 7) % 7
+        let today = cal.component(.day, from: now)
+        let cells: [Int] = Array(repeating: 0, count: lead) + Array(1...n)
+        let wd = weekdaySymbols()
+        let cols = Array(repeating: GridItem(.fixed(21), spacing: 0), count: 7)
+        VStack(spacing: 4) {
+            Text(fmtDate(now, pattern: "LLLL").capitalized)
+                .font(.system(size: 11, weight: .semibold)).frame(maxWidth: .infinity, alignment: .leading)
+            LazyVGrid(columns: cols, spacing: 1) {
+                ForEach(0..<7, id: \.self) { Text(wd[$0]).font(.system(size: 9)).foregroundColor(.gray) }
+                ForEach(0..<cells.count, id: \.self) { i in
+                    let d = cells[i]
+                    Text(d == 0 ? "" : "\(d)")
+                        .font(.system(size: 10, weight: d == today ? .bold : .regular))
+                        .frame(width: 18, height: 16)
+                        .background(Circle().fill(d == today ? Color.red : Color.clear))
+                }
+            }
+        }.frame(width: 147)
+    }
+}
+
+// Apple'ın takvim widget'ı gibi: solda gün ve etkinlikler, sağda ay
+struct CalendarCard: View {
+    @ObservedObject var l = live
+    @ObservedObject var p = prefs
+    func sub(_ e: Ev) -> String {
+        let t = e.allDay ? T("allDay") : fmtDate(e.date, time: .short)
+        return Calendar.current.isDateInToday(e.date) ? t : fmtDate(e.date, date: .medium, rel: true) + " " + t
+    }
+    var body: some View {
+        let now = Date()
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(fmtDate(now, pattern: "EEEE").uppercased()).font(.system(size: 9, weight: .bold)).foregroundColor(.red)
+                Text("\(Calendar.current.component(.day, from: now))").font(.system(size: 26, weight: .light))
+                if l.events.isEmpty { Text(T("noEvents")).font(.system(size: 10)).foregroundColor(.gray) }
+                ForEach(l.events) { e in
+                    HStack(spacing: 6) {
+                        Capsule().fill(e.color).frame(width: 3, height: 22)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(e.title).font(.system(size: 11, weight: .medium)).lineLimit(1)
+                            Text(sub(e)).font(.system(size: 9)).foregroundColor(.gray).lineLimit(1)
+                        }
+                    }
+                }
+            }.frame(width: 108, alignment: .leading)
+            MonthGrid()
+        }
+    }
+}
+
 struct Island: View {
     @ObservedObject var m = model
     @ObservedObject var l = live
+    @ObservedObject var p = prefs
     let notchW: CGFloat
     let notchH: CGFloat
-    var cover: some View {
-        Group {
-            if let c = l.cover { Image(nsImage: c).resizable() }
-            else { Image(systemName: "music.note") }
-        }
-    }
     func left(_ e: Date) -> some View {
         Text(timerInterval: Date()...max(e, Date()), countsDown: true).monospacedDigit()
+    }
+    func chip(_ t: String, _ a: @escaping () -> Void) -> some View {
+        Button(action: a) {
+            Text(t).font(.system(size: 11, weight: .medium))
+                .padding(.horizontal, 9).padding(.vertical, 3)
+                .background(Capsule().fill(Color.white.opacity(0.14)))
+        }.buttonStyle(.plain)
+    }
+    var music: some View {
+        VStack(spacing: 9) {
+            HStack(spacing: 10) {
+                Cover().frame(width: 38, height: 38).background(Color.white.opacity(0.1)).cornerRadius(7)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(l.title ?? T("noMusic")).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                    if l.title != nil { Text(l.artist).font(.system(size: 10)).foregroundColor(.gray).lineLimit(1) }
+                }
+                Spacer(minLength: 0)
+                if l.playing { Wave(color: l.tint).frame(width: 28, height: 18).scaleEffect(0.8) }
+            }
+            if l.title != nil { ProgressBar() }
+            HStack(spacing: 20) {
+                Button { control("previous track", 18) } label: { Image(systemName: "backward.end.fill") }
+                Button { seek(by: -10) } label: { Image(systemName: "gobackward.10") }
+                Button { control("playpause", 16) } label: { Image(systemName: l.playing ? "pause.fill" : "play.fill").font(.system(size: 19)) }
+                Button { seek(by: 10) } label: { Image(systemName: "goforward.10") }
+                Button { control("next track", 17) } label: { Image(systemName: "forward.end.fill") }
+            }.font(.system(size: 14)).buttonStyle(.plain)
+        }
+    }
+    var bottom: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "timer").foregroundColor(.gray)
+                if let e = l.timerEnd {
+                    left(e).font(.system(size: 12, weight: .medium)).frame(minWidth: 44, alignment: .leading)
+                    chip(T("cancel")) { l.timerEnd = nil }
+                } else {
+                    ForEach([1, 5, 25], id: \.self) { n in
+                        chip("\(n) \(T("min"))") { l.timerEnd = Date().addingTimeInterval(Double(n * 60)) }
+                    }
+                }
+            }
+            Spacer()
+            HStack(spacing: 8) {
+                Button { mediaKey(22) } label: { Image(systemName: "minus.circle") }
+                Image(systemName: "keyboard").foregroundColor(.gray)
+                Button { mediaKey(21) } label: { Image(systemName: "plus.circle") }
+            }.font(.system(size: 14)).buttonStyle(.plain).help(T("keyboard"))
+            Spacer()
+            Text("\(T("battery")) %\(l.battery)  ·  RAM %\(l.ram)").font(.system(size: 10)).foregroundColor(.gray)
+        }
     }
     var body: some View {
         let open = m.hover || m.message != nil
         let active = l.playing || l.timerEnd != nil
+        let w: CGFloat = m.message != nil ? 360 : (m.hover ? 640 : (active ? notchW + (l.timerEnd != nil ? 96 : 66) : notchW))
         VStack(spacing: 10) {
             HStack {
                 if !open && active {
-                    if l.playing { cover.frame(width: 22, height: 22).cornerRadius(5) }
+                    if l.playing { Cover().frame(width: 22, height: 22).cornerRadius(5) }
                     Spacer()
                     if let e = l.timerEnd { left(e).font(.system(size: 11)).frame(width: 40) }
-                    else { Wave(color: coverColor(l.cover)) }
+                    else { Wave(color: l.tint) }
                 }
             }
             .padding(.horizontal, 6)
@@ -610,52 +1119,23 @@ struct Island: View {
             if let msg = m.message {
                 Text(msg).font(.system(size: 13, weight: .medium))
             } else if m.hover {
-                if let t = l.title {
-                    HStack(spacing: 10) {
-                        cover.frame(width: 44, height: 44).cornerRadius(8)
-                        VStack(alignment: .leading) {
-                            Text(t).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                            Text(l.artist).font(.caption).foregroundColor(.gray).lineLimit(1)
-                        }
-                        Spacer()
-                    }.padding(.horizontal, 20)
-                }
-                if l.title != nil {
-                    Slider(value: $l.position, in: 0...l.duration) { editing in
-                        if !editing { control("set player position to \(Int(l.position))") }
-                    }.padding(.horizontal, 20)
-                }
-                HStack(spacing: 28) {
-                    Button { control("previous track", 18) } label: { Image(systemName: "backward.fill") }
-                    Button { control("playpause", 16) } label: { Image(systemName: l.playing ? "pause.fill" : "play.fill") }
-                    Button { control("next track", 17) } label: { Image(systemName: "forward.fill") }
-                }.font(.title3).buttonStyle(.plain)
-                VStack(alignment: .leading, spacing: 3) {
-                    if l.events.isEmpty { Text("Yaklaşan etkinlik yok").foregroundColor(.gray) }
-                    ForEach(l.events, id: \.self) { Text($0).lineLimit(1) }
-                }.font(.caption).padding(.horizontal, 20)
-                HStack(spacing: 14) {
-                    Image(systemName: "timer")
-                    if let e = l.timerEnd {
-                        left(e)
-                        Button("İptal") { l.timerEnd = nil }
-                    } else {
-                        ForEach([1, 5, 25], id: \.self) { n in
-                            Button("\(n) dk") { l.timerEnd = Date().addingTimeInterval(Double(n * 60)) }
-                        }
-                    }
-                }.buttonStyle(.plain)
-                Text("Pil %\(l.battery)   RAM %\(l.ram)").font(.caption).foregroundColor(.gray)
+                HStack(alignment: .top, spacing: 16) {
+                    music.frame(width: 300)
+                    Rectangle().fill(Color.white.opacity(0.12)).frame(width: 1, height: 130)
+                    CalendarCard()
+                }.padding(.horizontal, 22)
+                bottom.padding(.horizontal, 22)
             }
         }
         .foregroundColor(.white)
-        .padding(.bottom, open ? 12 : 0)
-        .frame(width: open ? 360 : (active ? notchW + (l.timerEnd != nil ? 96 : 66) : notchW))
+        .fontDesign(.rounded)
+        .padding(.bottom, open ? 14 : 0)
+        .frame(width: w)
         .background(Color.black)
         .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 18, bottomTrailingRadius: 18))
         .onHover { m.hover = $0 }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .animation(.spring(response: 0.35, dampingFraction: 0.75), value: open)
+        .animation(.spring(response: 0.35, dampingFraction: 0.75), value: w)
     }
 }
 
@@ -668,7 +1148,7 @@ var notchW: CGFloat = 190
 if let l = screen.auxiliaryTopLeftArea, let r = screen.auxiliaryTopRightArea {
     notchW = screen.frame.width - l.width - r.width
 }
-let size = CGSize(width: 440, height: 370)
+let size = CGSize(width: 680, height: 290)
 let panel = NSPanel(contentRect: CGRect(x: screen.frame.midX - size.width / 2, y: screen.frame.maxY - size.height,
     width: size.width, height: size.height), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
 panel.isOpaque = false
@@ -683,12 +1163,34 @@ panel.orderFrontRegardless()
 
 let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 item.button?.image = logo(18)
-let menu = NSMenu()
-menu.addItem(NSMenuItem(title: "Çıkış", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
-let gear = NSMenuItem(title: "Ayarlar…", action: #selector(MenuActions.openSettings), keyEquivalent: ",")
-gear.target = menuActions
-menu.insertItem(gear, at: 0)
-item.menu = menu
+func roundedFont(_ size: CGFloat, _ w: NSFont.Weight = .medium) -> NSFont {
+    let f = NSFont.systemFont(ofSize: size, weight: w)
+    if let d = f.fontDescriptor.withDesign(.rounded), let r = NSFont(descriptor: d, size: size) { return r }
+    return f
+}
+func menuItem(_ title: String, _ icon: String, _ sel: Selector, _ key: String) -> NSMenuItem {
+    let it = NSMenuItem(title: title, action: sel, keyEquivalent: key)
+    it.attributedTitle = NSAttributedString(string: title, attributes: [.font: roundedFont(13)])
+    it.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
+    return it
+}
+func buildMenu() {
+    let m = NSMenu()
+    let gear = menuItem(T("settings") + "…", "gearshape.fill", #selector(MenuActions.openSettings), ",")
+    gear.target = menuActions
+    m.addItem(gear)
+    m.addItem(.separator())
+    m.addItem(menuItem(T("quit"), "power", #selector(NSApplication.terminate(_:)), "q"))
+    item.menu = m
+}
+buildMenu()
+var langSink = Set<AnyCancellable>()
+prefs.$lang.dropFirst().sink { _ in
+    DispatchQueue.main.async {
+        buildMenu()
+        settingsWindow?.title = "VTools " + T("settings")
+    }
+}.store(in: &langSink)
 
 _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
 _ = CGRequestScreenCaptureAccess()
