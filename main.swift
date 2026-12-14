@@ -500,20 +500,36 @@ func adjust(_ action: String, _ up: Bool) {
 var topStart: CGPoint? = nil
 var topTime = Date()
 var topDone = false
+var topArmed = false
 // Üst şerit: yatay kaydır, sonraki/önceki şarkı (ya da ses/parlaklık)
 func topSwipe(_ pts: [CGPoint]) {
     guard pts.count == 1, let p = pts.first else { topStart = nil; topDone = false; return }
     let act = prefs.act("top")
     if fingers.isEmpty {
-        topStart = (p.y > 0.75 && act != "none") ? p : nil
-        topTime = Date(); topDone = false
+        topStart = (p.y > 0.8 && act != "none" && !edgeHit(p)) ? p : nil
+        topTime = Date(); topDone = false; topArmed = false
         return
     }
     guard let s = topStart, !topDone else { return }
+    // gezinirken tetiklenmesin: önce parmak sabit beklemeli (ya da Fn modu)
+    if !topArmed {
+        if prefs.guardMode == 1 {
+            if !NSEvent.modifierFlags.contains(.function) { return }
+        } else {
+            if hypot(p.x - s.x, p.y - s.y) > 0.03 { topStart = nil; return }
+            if Date().timeIntervalSince(topTime) < 0.25 { return }
+        }
+        if CGEventSource.buttonState(.combinedSessionState, button: .left) { return }
+        topArmed = true; topStart = p
+        frozen = CGEvent(source: nil)?.location ?? .zero
+        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        return
+    }
+    CGWarpMouseCursorPosition(frozen)
     if abs(p.y - s.y) > 0.2 { topStart = nil; return }
     let dx = p.x - s.x
     if act == "songswipe" {
-        guard abs(dx) > 0.18, abs(dx) > abs(p.y - s.y) * 2, Date().timeIntervalSince(topTime) < 0.9,
+        guard abs(dx) > 0.18, abs(dx) > abs(p.y - s.y) * 2,
               !CGEventSource.buttonState(.combinedSessionState, button: .left) else { return }
         topDone = true
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
