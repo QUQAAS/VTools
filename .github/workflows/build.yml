@@ -20,12 +20,16 @@ jobs:
           <key>CFBundleExecutable</key><string>VTools</string>
           <key>CFBundleIdentifier</key><string>com.vefaciftci.vtools</string>
           <key>CFBundleName</key><string>VTools</string>
+          <key>CFBundleDisplayName</key><string>VTools</string>
+          <key>CFBundleShortVersionString</key><string>2.0</string>
+          <key>CFBundleVersion</key><string>2</string>
+          <key>LSMinimumSystemVersion</key><string>14.0</string>
           <key>CFBundlePackageType</key><string>APPL</string>
           <key>LSUIElement</key><true/>
           <key>RepoURL</key><string>${{ github.server_url }}/${{ github.repository }}</string>
-          <key>NSCalendarsFullAccessUsageDescription</key><string>Etkinlikleri adada göstermek için</string>
+          <key>NSCalendarsFullAccessUsageDescription</key><string>To show your events in the island</string>
           <key>CFBundleIconFile</key><string>AppIcon</string>
-          <key>NSAppleEventsUsageDescription</key><string>Çalan şarkıyı göstermek için</string>
+          <key>NSAppleEventsUsageDescription</key><string>To show the song that is playing</string>
           </dict></plist>
           P
           codesign --force -s - VTools.app
