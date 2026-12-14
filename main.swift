@@ -257,6 +257,17 @@ func T(_ k: String) -> String {
 }
 
 let strings: [String: [String]] = [
+    "volUp": ["Volume up", "Sesi artır", "Subir volumen", "Volume +", "Lauter", "Aumentar volume", "Громче", "رفع الصوت", "调高音量", "音量を上げる", "आवाज़ बढ़ाएँ"],
+    "volDown": ["Volume down", "Sesi azalt", "Bajar volumen", "Volume −", "Leiser", "Diminuir volume", "Тише", "خفض الصوت", "调低音量", "音量を下げる", "आवाज़ घटाएँ"],
+    "brightUp": ["Brightness up", "Parlaklığı artır", "Más brillo", "Luminosité +", "Heller", "Mais brilho", "Ярче", "زيادة السطوع", "调高亮度", "明るくする", "चमक बढ़ाएँ"],
+    "brightDown": ["Brightness down", "Parlaklığı azalt", "Menos brillo", "Luminosité −", "Dunkler", "Menos brilho", "Темнее", "خفض السطوع", "调低亮度", "暗くする", "चमक घटाएँ"],
+    "kbdUp": ["Keyboard light up", "Klavye ışığını artır", "Más luz del teclado", "Rétroéclairage +", "Tastaturlicht heller", "Mais luz do teclado", "Подсветка клавиатуры ярче", "زيادة إضاءة لوحة المفاتيح", "调亮键盘背光", "キーボードを明るく", "कीबोर्ड लाइट बढ़ाएँ"],
+    "kbdDown": ["Keyboard light down", "Klavye ışığını azalt", "Menos luz del teclado", "Rétroéclairage −", "Tastaturlicht dunkler", "Menos luz do teclado", "Подсветка клавиатуры тусклее", "خفض إضاءة لوحة المفاتيح", "调暗键盘背光", "キーボードを暗く", "कीबोर्ड लाइट घटाएँ"],
+    "prevSong": ["Previous song", "Önceki şarkı", "Canción anterior", "Chanson précédente", "Vorheriger Titel", "Música anterior", "Предыдущий трек", "الأغنية السابقة", "上一首", "前の曲", "पिछला गाना"],
+    "micMute": ["Mute microphone", "Mikrofonu sustur", "Silenciar micrófono", "Couper le micro", "Mikrofon stumm", "Silenciar microfone", "Выключить микрофон", "كتم الميكروفون", "麦克风静音", "マイクをミュート", "माइक म्यूट करें"],
+    "darkMode": ["Toggle dark mode", "Karanlık modu aç/kapat", "Alternar modo oscuro", "Basculer le mode sombre", "Dunkelmodus umschalten", "Alternar modo escuro", "Тёмная тема вкл/выкл", "تبديل الوضع الداكن", "切换深色模式", "ダークモード切替", "डार्क मोड बदलें"],
+    "lockScreen": ["Lock screen", "Ekranı kilitle", "Bloquear pantalla", "Verrouiller l'écran", "Bildschirm sperren", "Bloquear tela", "Заблокировать экран", "قفل الشاشة", "锁定屏幕", "画面をロック", "स्क्रीन लॉक करें"],
+    "openPerms": ["Open privacy settings", "Gizlilik ayarlarını aç", "Abrir ajustes de privacidad", "Ouvrir les réglages de confidentialité", "Datenschutzeinstellungen öffnen", "Abrir ajustes de privacidade", "Открыть настройки конфиденциальности", "فتح إعدادات الخصوصية", "打开隐私设置", "プライバシー設定を開く", "गोपनीयता सेटिंग्स खोलें"],
     "soft": ["Light tap", "Hafif dokunuş", "Toque suave", "Toucher léger", "Leichtes Tippen", "Toque leve", "Лёгкое касание", "لمسة خفيفة", "轻触", "軽くタップ", "हल्का टैप"],
     "hard": ["Hard click", "Sert basış", "Clic fuerte", "Clic appuyé", "Fester Klick", "Clique firme", "Сильное нажатие", "ضغطة قوية", "用力按压", "強く押す", "ज़ोर से दबाएँ"],
     "width": ["Width", "Genişlik", "Ancho", "Largeur", "Breite", "Largura", "Ширина", "العرض", "宽度", "幅", "चौड़ाई"],
@@ -337,6 +348,17 @@ func run(_ zone: String) {
             model.show(T("awakeOn"))
         }
     case "app": if let a = prefs.apps[zone] { NSWorkspace.shared.open(URL(fileURLWithPath: a)) }
+    case "volup": mediaKey(0)
+    case "voldown": mediaKey(1)
+    case "brightup": mediaKey(2)
+    case "brightdown": mediaKey(3)
+    case "kbdup": mediaKey(21)
+    case "kbddown": mediaKey(22)
+    case "prev": control("previous track", 18)
+    case "mic": _ = script("set v to input volume of (get volume settings)\nif v > 0 then\nset volume input volume 0\nelse\nset volume input volume 100\nend if")
+    case "dark": _ = script("tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode")
+    case "lock": _ = script("tell application \"System Events\" to keystroke \"q\" using {control down, command down}")
+    case "spotlight": _ = script("tell application \"System Events\" to keystroke \" \" using command down")
     default: break
     }
 }
@@ -408,7 +430,7 @@ func edgeSwipe(_ pts: [CGPoint]) {
     CGWarpMouseCursorPosition(frozen)
     guard abs(p.y - s.y) > prefs.step else { return }
     let up = p.y > s.y
-    mediaKey(action == "volume" ? (up ? 0 : 1) : (up ? 2 : 3))
+    mediaKey(action == "volume" ? (up ? 0 : 1) : (action == "kbd" ? (up ? 21 : 22) : (up ? 2 : 3)))
     edgeStart = CGPoint(x: s.x, y: p.y)
 }
 
@@ -425,10 +447,13 @@ struct ZonePicker: View {
     let title: String
     var body: some View {
         let edge = zone == "left" || zone == "right"
-        var list = edge ? [("none", T("none")), ("volume", T("volume")), ("bright", T("brightness"))]
+        var list = edge ? [("none", T("none")), ("volume", T("volume")), ("bright", T("brightness")), ("kbd", T("keyboard"))]
             : [("none", T("none")), ("screenshot", T("screenshotAct")), ("clipboard", T("clipboard")), ("playpause", T("playPause")),
                ("next", T("nextSong")), ("mute", T("mute")), ("mission", "Mission Control"), ("sleep", T("displayOff")),
-               ("awake", T("keepAwake")), ("app", T("openApp"))]
+               ("awake", T("keepAwake")), ("prev", T("prevSong")), ("volup", T("volUp")), ("voldown", T("volDown")),
+               ("brightup", T("brightUp")), ("brightdown", T("brightDown")), ("kbdup", T("kbdUp")), ("kbddown", T("kbdDown")),
+               ("mic", T("micMute")), ("dark", T("darkMode")), ("lock", T("lockScreen")), ("spotlight", "Spotlight"),
+               ("app", T("openApp"))]
         if zone == "three" { list.append(("middle", T("middleClick"))) }
         return VStack(spacing: 2) {
             Text(title).font(.caption2).foregroundColor(.secondary)
@@ -466,6 +491,14 @@ func actionIcon(_ a: String) -> String {
     case "app": return "square.grid.2x2"
     case "volume": return "speaker.wave.2.fill"
     case "bright": return "sun.max.fill"
+    case "kbd", "kbdup", "kbddown": return "keyboard"
+    case "prev": return "backward.fill"
+    case "volup", "voldown": return "speaker.wave.3.fill"
+    case "brightup", "brightdown": return "sun.max"
+    case "mic": return "mic.slash.fill"
+    case "dark": return "circle.lefthalf.filled"
+    case "lock": return "lock.fill"
+    case "spotlight": return "magnifyingglass"
     default: return "plus"
     }
 }
@@ -605,6 +638,15 @@ struct SettingsView: View {
             head(T("trackpad"))
             TrackpadEditor()
             Card {
+                HStack(spacing: 12) {
+                    Image(systemName: "keyboard").font(.system(size: 18))
+                    Text(T("keyboard")).font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    Button { mediaKey(22) } label: { Image(systemName: "minus.circle.fill").font(.system(size: 22)) }
+                    Button { mediaKey(21) } label: { Image(systemName: "plus.circle.fill").font(.system(size: 22)) }
+                }.buttonStyle(.plain)
+            }
+            Card {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(T("gestures")).font(.system(size: 14, weight: .bold))
                     HStack(spacing: 24) {
@@ -636,6 +678,15 @@ struct SettingsView: View {
                     if v { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
                     login = SMAppService.mainApp.status == .enabled
                 }))
+            }
+            Card {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(T("openPerms")).font(.system(size: 13, weight: .semibold))
+                    HStack {
+                        Button("Screen Recording") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!) }
+                        Button("Accessibility") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!) }
+                    }
+                }
             }
         case 2:
             head(T("language"))
@@ -1193,7 +1244,6 @@ prefs.$lang.dropFirst().sink { _ in
 }.store(in: &langSink)
 
 _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-_ = CGRequestScreenCaptureAccess()
 startTrackpad()
 startClicks()
 Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in checkPasteboard() }
