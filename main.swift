@@ -8,6 +8,15 @@ import Combine
 final class Model: ObservableObject {
     @Published var hover = false
     @Published var message: String? = nil
+    @Published var peek: String? = nil
+    var peekEnd: DispatchWorkItem?
+    func showPeek(_ t: String) {
+        peekEnd?.cancel()
+        peek = t
+        let end = DispatchWorkItem { [weak self] in self?.peek = nil }
+        peekEnd = end
+        DispatchQueue.main.asyncAfter(deadline: .now() + Marquee.duration(t) + 0.3, execute: end)
+    }
     func show(_ t: String) {
         message = t
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if self.message == t { self.message = nil } }
@@ -206,6 +215,8 @@ final class Prefs: ObservableObject {
     let d = UserDefaults.standard
     @Published var zones: [String: String] { didSet { d.set(zones, forKey: "zones") } }
     @Published var apps: [String: String] { didSet { d.set(apps, forKey: "apps") } }
+    @Published var peek: Bool { didSet { d.set(peek, forKey: "peek") } }
+    @Published var kbdSpeed: Double { didSet { d.set(kbdSpeed, forKey: "kbdSpeed") } }
     @Published var step: Double { didSet { d.set(step, forKey: "step") } }
     @Published var edge: Double { didSet { d.set(edge, forKey: "edge") } }
     @Published var corner: Double { didSet { d.set(corner, forKey: "corner") } }
@@ -216,6 +227,8 @@ final class Prefs: ObservableObject {
     init() {
         zones = d.dictionary(forKey: "zones") as? [String: String] ?? ["bl": "screenshot", "left": "bright", "right": "volume", "three": "middle", "four": "clipboard"]
         apps = d.dictionary(forKey: "apps") as? [String: String] ?? [:]
+        peek = d.object(forKey: "peek") as? Bool ?? true
+        kbdSpeed = d.object(forKey: "kbdSpeed") as? Double ?? 2.5
         step = d.object(forKey: "step") as? Double ?? 0.07
         edge = d.object(forKey: "edge") as? Double ?? 0.06
         corner = d.object(forKey: "corner") as? Double ?? 0.22
@@ -248,7 +261,7 @@ extension Prefs {
     // Bölge boyutu: genişlik ve yükseklik, trackpad'in 0...1 oranı olarak
     func size(_ z: String) -> (w: CGFloat, h: CGFloat) {
         if let v = sizes[z], v.count == 2 { return (CGFloat(v[0]), CGFloat(v[1])) }
-        if z == "top" { return (0.5, 0.16) }
+        if z == "top" { return (0.85, 0.2) }
         if z == "bottom" { return (0.5, 0.14) }
         if z == "left" || z == "right" { return (CGFloat(edge), 1.0) }
         return (CGFloat(corner), CGFloat(corner * 1.4))
@@ -267,6 +280,8 @@ let strings: [String: [String]] = [
     "quitMusic": ["Quit music app", "Müzik uygulamasını kapat", "Cerrar app de música", "Quitter l'app musique", "Musik-App beenden", "Fechar app de música", "Закрыть музыкальное приложение", "إغلاق تطبيق الموسيقى", "退出音乐应用", "音楽アプリを終了", "संगीत ऐप बंद करें"],
     "topStrip": ["Top strip", "Üst şerit", "Franja superior", "Bande supérieure", "Oberer Streifen", "Faixa superior", "Верхняя полоса", "الشريط العلوي", "顶部区域", "上部ストリップ", "ऊपरी पट्टी"],
     "bottomStrip": ["Bottom strip", "Alt şerit", "Franja inferior", "Bande inférieure", "Unterer Streifen", "Faixa inferior", "Нижняя полоса", "الشريط السفلي", "底部区域", "下部ストリップ", "निचली पट्टी"],
+    "songPeek": ["Show song name when it changes", "Şarkı değişince adını göster", "Mostrar el nombre al cambiar de canción", "Afficher le titre au changement de chanson", "Titel bei Liedwechsel anzeigen", "Mostrar o nome ao mudar de música", "Показывать название при смене трека", "إظهار اسم الأغنية عند تغييرها", "切歌时显示歌名", "曲が変わったら曲名を表示", "गाना बदलने पर नाम दिखाएँ"],
+    "kbdSens": ["Keyboard light sensitivity", "Klavye ışığı hassasiyeti", "Sensibilidad de la luz del teclado", "Sensibilité du rétroéclairage", "Empfindlichkeit Tastaturlicht", "Sensibilidade da luz do teclado", "Чувствительность подсветки", "حساسية إضاءة لوحة المفاتيح", "键盘背光灵敏度", "キーボードライトの感度", "कीबोर्ड लाइट संवेदनशीलता"],
     "volUp": ["Volume up", "Sesi artır", "Subir volumen", "Volume +", "Lauter", "Aumentar volume", "Громче", "رفع الصوت", "调高音量", "音量を上げる", "आवाज़ बढ़ाएँ"],
     "volDown": ["Volume down", "Sesi azalt", "Bajar volumen", "Volume −", "Leiser", "Diminuir volume", "Тише", "خفض الصوت", "调低音量", "音量を下げる", "आवाज़ घटाएँ"],
     "brightUp": ["Brightness up", "Parlaklığı artır", "Más brillo", "Luminosité +", "Heller", "Mais brilho", "Ярче", "زيادة السطوع", "调高亮度", "明るくする", "चमक बढ़ाएँ"],
@@ -394,14 +409,20 @@ func edgeHit(_ p: CGPoint) -> Bool {
     return bottomHit(p)
 }
 
+// Köşe yalnızca bir işlem atanmışsa şeridi keser
+func busyCorner(_ p: CGPoint) -> Bool {
+    guard let c = cornerZone(p) else { return false }
+    return prefs.act(c) != "none" || prefs.act(c + "_h") != "none"
+}
+
 func bottomHit(_ p: CGPoint) -> Bool {
     let b = prefs.size("bottom")
-    return abs(p.x - 0.5) < b.w / 2 && p.y < b.h && cornerZone(p) == nil
+    return abs(p.x - 0.5) < b.w / 2 && p.y < b.h && !busyCorner(p)
 }
 
 func topHit(_ p: CGPoint) -> Bool {
     let t = prefs.size("top")
-    return abs(p.x - 0.5) < t.w / 2 && p.y > 1 - t.h && cornerZone(p) == nil
+    return abs(p.x - 0.5) < t.w / 2 && p.y > 1 - t.h && !busyCorner(p)
 }
 
 var cornerStart: (time: Date, zone: String, point: CGPoint)? = nil
@@ -440,7 +461,7 @@ func edgeSwipe(_ pts: [CGPoint]) {
     if !armed {
         switch prefs.guardMode {
         case 0:
-            if Date().timeIntervalSince(edgeSince) < 0.3 {
+            if Date().timeIntervalSince(edgeSince) < (edgeZone == "bottom" ? 0.15 : 0.3) {
                 if hypot(p.x - s.x, p.y - s.y) > 0.03 { edgeStart = nil }
                 return
             }
@@ -456,8 +477,13 @@ func edgeSwipe(_ pts: [CGPoint]) {
     // alt şerit yatay, kenarlar dikey kayar
     let flat = edgeZone == "bottom"
     let delta = flat ? p.x - s.x : p.y - s.y
-    guard abs(delta) > prefs.step else { return }
-    adjust(action, delta > 0)
+    if action == "kbd" {
+        guard abs(delta) > 0.008 else { return }
+        kbdMove(Float(delta) * Float(prefs.kbdSpeed))
+    } else {
+        guard abs(delta) > prefs.step else { return }
+        adjust(action, delta > 0)
+    }
     edgeStart = flat ? CGPoint(x: p.x, y: s.y) : CGPoint(x: s.x, y: p.y)
 }
 
@@ -479,10 +505,10 @@ func topSwipe(_ pts: [CGPoint]) {
         return
     }
     guard let s = topStart, !topDone else { return }
-    if abs(p.y - s.y) > 0.14 { topStart = nil; return }
+    if abs(p.y - s.y) > 0.22 { topStart = nil; return }
     let dx = p.x - s.x
     if act == "songswipe" {
-        guard abs(dx) > 0.16, Date().timeIntervalSince(topTime) < 0.8 else { return }
+        guard abs(dx) > 0.14, Date().timeIntervalSince(topTime) < 1.0 else { return }
         topDone = true
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
         control(dx > 0 ? "next track" : "previous track", dx > 0 ? 17 : 18)
@@ -543,6 +569,13 @@ let kbdID: UInt64 = {
 func kbdStep(_ up: Bool) {
     if let v = kbdGet(), kbdSet(min(max(v + (up ? 0.0625 : -0.0625), 0), 1)) { return }
     mediaKey(up ? 21 : 22)
+}
+var kbdAcc: Float = 0
+func kbdMove(_ d: Float) {
+    if let v = kbdGet(), kbdSet(min(max(v + d, 0), 1)) { return }
+    kbdAcc += d * 16
+    let k = Int(kbdAcc)
+    if k != 0 { for _ in 0..<abs(k) { mediaKey(k > 0 ? 21 : 22) }; kbdAcc -= Float(k) }
 }
 func kbdGet() -> Float? {
     guard let c = kbdClient else { return nil }
@@ -791,8 +824,11 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(T("sliderSpeed")).font(.system(size: 12))
                     Slider(value: $p.step, in: 0.02...0.18)
+                    Text(T("kbdSens")).font(.system(size: 12))
+                    Slider(value: $p.kbdSpeed, in: 0.8...6)
                 }
             }
+            Card { Toggle(T("songPeek"), isOn: $p.peek) }
             Card {
                 VStack(alignment: .leading, spacing: 10) {
                     Stepper("\(T("tapsCount")): \(p.taps)", value: $p.taps, in: 2...4)
@@ -935,7 +971,7 @@ let onClick: CGEventTapCallBack = { _, type, event, _ in
         DispatchQueue.main.async { run(z + "_h") }
         return nil
     }
-    if type == .leftMouseDown && fingers.count == 1 && topHit(fingers[0]) {
+    if type == .leftMouseDown && fingers.count == 1 && topHit(fingers[0]) && abs(fingers[0].x - 0.5) < 0.18 {
         let a = prefs.act("top_h")
         // müzik çalmıyorsa tık normal çalışsın
         if a != "none" && (live.playing || (a != "stopmusic" && a != "quitmusic")) {
@@ -1014,6 +1050,7 @@ func updateSong() {
         guard key != trackKey else { return }
         trackKey = key
         live.cover = nil
+        if prefs.peek && live.playing { model.showPeek(a[1].isEmpty ? a[0] : a[0] + "  •  " + a[1]) }
         if name == "Music" {
             if let d = script("tell application \"Music\" to get raw data of artwork 1 of current track")?.data {
                 live.cover = NSImage(data: d)
@@ -1030,8 +1067,15 @@ func updateSong() {
 }
 
 func control(_ cmd: String, _ key: Int? = nil) {
-    if let p = live.player { _ = script("tell application \"\(p)\" to \(cmd)"); updateSong() }
-    else if let k = key { mediaKey(k) }
+    var done = false
+    if let p = live.player {
+        // Spotify "önceki"de şarkıyı başa sarıyor; önce başa al ki gerçekten öncekine geçsin
+        if p == "Spotify" && cmd == "previous track" { _ = script("tell application \"Spotify\" to set player position to 0") }
+        done = script("tell application \"\(p)\" to \(cmd)") != nil
+    }
+    if !done, let k = key { mediaKey(k) }
+    updateSong()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { updateSong() }
 }
 
 let store = EKEventStore()
@@ -1231,6 +1275,29 @@ struct CalendarCard: View {
     }
 }
 
+// Yazı sağdan girip soldan çıkar
+struct Marquee: View {
+    static let width: CGFloat = 270
+    static let speed: CGFloat = 70
+    static func textWidth(_ t: String) -> CGFloat {
+        ceil((t as NSString).size(withAttributes: [.font: roundedFont(12)]).width)
+    }
+    static func duration(_ t: String) -> Double { Double((width + textWidth(t)) / speed) }
+    let text: String
+    @State var x = Marquee.width
+    var body: some View {
+        Text(text).font(.system(size: 12, weight: .medium)).lineLimit(1).fixedSize()
+            .offset(x: x)
+            .frame(width: Marquee.width, height: 16, alignment: .leading)
+            .clipped()
+            .onAppear {
+                DispatchQueue.main.async {
+                    withAnimation(.linear(duration: Marquee.duration(text))) { x = -Marquee.textWidth(text) }
+                }
+            }
+    }
+}
+
 struct Island: View {
     @ObservedObject var m = model
     @ObservedObject var l = live
@@ -1302,8 +1369,10 @@ struct Island: View {
     var body: some View {
         let open = m.hover || m.message != nil
         let active = l.playing || l.timerEnd != nil
-        let w: CGFloat = m.message != nil ? 360 : (m.hover ? 640 : (active ? notchW + (l.timerEnd != nil ? 96 : 66) : notchW))
-        VStack(spacing: 10) {
+        let peeking = !open && m.peek != nil
+        let idle: CGFloat = active ? notchW + (l.timerEnd != nil ? 96 : 66) : notchW
+        let w: CGFloat = m.message != nil ? 360 : (m.hover ? 640 : (peeking ? max(idle, Marquee.width + 30) : idle))
+        VStack(spacing: peeking ? 2 : 10) {
             HStack {
                 if !open && active {
                     if l.playing { Cover().frame(width: 22, height: 22).cornerRadius(5) }
@@ -1314,6 +1383,9 @@ struct Island: View {
             }
             .padding(.horizontal, 6)
             .frame(height: notchH)
+            if peeking, let t = m.peek {
+                Marquee(text: t).id(t)
+            }
             if let msg = m.message {
                 Text(msg).font(.system(size: 13, weight: .medium))
             } else if m.hover {
@@ -1327,13 +1399,14 @@ struct Island: View {
         }
         .foregroundColor(.white)
         .fontDesign(.rounded)
-        .padding(.bottom, open ? 14 : 0)
+        .padding(.bottom, open ? 14 : (peeking ? 7 : 0))
         .frame(width: w)
         .background(Color.black)
         .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 18, bottomTrailingRadius: 18))
         .onHover { m.hover = $0 }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(.spring(response: 0.35, dampingFraction: 0.75), value: w)
+        .animation(.spring(response: 0.35, dampingFraction: 0.75), value: peeking)
     }
 }
 
