@@ -382,7 +382,8 @@ func run(_ zone: String) {
     case "app": if let a = prefs.apps[zone] { NSWorkspace.shared.open(URL(fileURLWithPath: a)) }
     case "stopmusic": control("playpause", 16)
     case "quitmusic":
-        if let pl = live.player { _ = script("tell application \"\(pl)\" to quit"); updateSong() }
+        if let pl = live.player, isBrowser(pl) { youtubeDo(pl, "v.pause()"); updateSong() }
+        else if let pl = live.player { _ = script("tell application \"\(pl)\" to quit"); updateSong() }
     case "volup": mediaKey(0)
     case "voldown": mediaKey(1)
     case "brightup": mediaKey(2)
@@ -573,7 +574,22 @@ func topTripleTap(_ pts: [CGPoint]) {
     }
 }
 
+// Klavyede yazarken trackpad hareketleri çalışmaz. Yazı sırasında değen parmak,
+// kaldırılana kadar da sayılmaz.
+var typingBlocked = false
+func isTyping() -> Bool {
+    CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) < 0.8
+}
+
 func touched(_ pts: [CGPoint]) {
+    if isTyping() && !pts.isEmpty { typingBlocked = true }
+    if typingBlocked {
+        cornerStart = nil; fourStart = nil; tapStart = nil; topTaps = 0; clickCount = 0
+        edgeStart = nil; armed = false; topStart = nil; topDone = false
+        if pts.isEmpty { typingBlocked = false }
+        fingers = pts
+        return
+    }
     cornerTap(pts)
     fourFingers(pts)
     edgeSwipe(pts)
@@ -990,12 +1006,12 @@ let onClick: CGEventTapCallBack = { _, type, event, _ in
         if let t = tapPort { CGEvent.tapEnable(tap: t, enable: true) }
         return pass
     }
-    if type == .leftMouseDown && fingers.count == 3 {
+    if type == .leftMouseDown && !typingBlocked && fingers.count == 3 {
         let a = prefs.zones["three"] ?? "none"
         if a == "middle" { middleDown = true }
         else if a != "none" { swallowUp = true; DispatchQueue.main.async { run("three") }; return nil }
     }
-    if type == .leftMouseDown && fingers.count == 1, let z = cornerZone(fingers[0]),
+    if type == .leftMouseDown && !typingBlocked && fingers.count == 1, let z = cornerZone(fingers[0]),
        prefs.act(z + "_h") != "none" {
         swallowUp = true
         DispatchQueue.main.async { run(z + "_h") }
@@ -1055,46 +1071,145 @@ func script(_ src: String) -> NSAppleEventDescriptor? {
     return err == nil ? r : nil
 }
 
-// Yalnızca Spotify ve Müzik uygulaması okunur
+// Spotify, Müzik ve tarayıcıdaki YouTube / YouTube Music okunur
+let browsers = [("com.apple.Safari", "Safari"), ("com.google.Chrome", "Google Chrome"),
+                ("com.brave.Browser", "Brave Browser"), ("com.microsoft.edgemac", "Microsoft Edge")]
+var videoID = ""
+
+func isBrowser(_ name: String) -> Bool { browsers.contains { $0.1 == name } }
+
+// JavaScript'i AppleScript metninin içine güvenle koyar
+func quoted(_ s: String) -> String {
+    "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+}
+
+func runJS(_ browser: String, _ js: String) -> String {
+    browser == "Safari" ? "do JavaScript \(quoted(js)) in t" : "execute t javascript \(quoted(js))"
+}
+
+// Sonuç: başlık, kanal, konum, süre, video kimliği, çalıyor mu
+let youtubeInfoJS = #"""
+(function(){
+var v=document.querySelector('video.html5-main-video');
+var music=location.hostname==='music.youtube.com';
+if(!v||!isFinite(v.duration)||!(music||location.pathname==='/watch'||location.pathname.indexOf('/shorts/')===0))return '';
+var m=navigator.mediaSession&&navigator.mediaSession.metadata;
+var o=document.querySelector('ytd-watch-metadata #owner ytd-channel-name a');
+var id=new URLSearchParams(location.search).get('v')||location.pathname.split('/').pop();
+var title=(m&&m.title)||document.title.replace(/^\(\d+\) /,'').replace(/ - YouTube$/,'');
+var artist=(m&&m.artist)||(o?o.textContent.trim():'YouTube');
+return [title,artist,Math.floor(v.currentTime),Math.floor(v.duration),id,!v.paused&&!v.ended].join(String.fromCharCode(10));
+})()
+"""#
+
+// Çalan sekme varsa onu, yoksa en son izlenen videoyu verir
+func youtubeInfo(_ browser: String) -> [String]? {
+    guard let r = script("""
+        tell application "\(browser)"
+            set best to ""
+            repeat with w in windows
+                try
+                repeat with t in tabs of w
+                    try
+                        if (URL of t) contains "youtube.com" then
+                            set r to \(runJS(browser, youtubeInfoJS))
+                            if r ends with "true" then return r
+                            if r is not "" and (best is "" or r contains \(quoted(videoID.isEmpty ? "-yok-" : videoID))) then set best to r
+                        end if
+                    end try
+                end repeat
+                end try
+            end repeat
+            return best
+        end tell
+        """)?.stringValue else { return nil }
+    let a = r.components(separatedBy: "\n")
+    return a.count == 6 ? a : nil
+}
+
+// Yalnızca gösterilen videonun sekmesinde komut çalıştırır
+func youtubeDo(_ browser: String, _ action: String) {
+    let js: String = "(function(){var v=document.querySelector('video.html5-main-video');"
+        + "var id=new URLSearchParams(location.search).get('v')||location.pathname.split('/').pop();"
+        + "if(!v||id!=='\(videoID.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" })')return '';"
+        + action + ";return 'ok';})()"
+    _ = script("""
+        tell application "\(browser)"
+            repeat with w in windows
+                try
+                repeat with t in tabs of w
+                    try
+                        if (URL of t) contains "youtube.com" then
+                            if (\(runJS(browser, js))) is "ok" then return
+                        end if
+                    end try
+                end repeat
+                end try
+            end repeat
+        end tell
+        """)
+}
+
 func updateSong() {
     let running = NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier }
+    var found: [(name: String, a: [String])] = []   // başlık, sanatçı, konum, süre, kimlik, çalıyor
     for (id, name) in [("com.spotify.client", "Spotify"), ("com.apple.Music", "Music")] where running.contains(id) {
         guard let r = script("""
             tell application "\(name)"
                 if player state is stopped then return ""
-                return (name of current track) & linefeed & (artist of current track) & linefeed & ((player position) as integer) & linefeed & ((duration of current track) as integer) & linefeed & ((player state is playing) as text)
+                return (name of current track) & linefeed & (artist of current track) & linefeed & ((player position) as integer) & linefeed & ((duration of current track) as integer) & linefeed & "-" & linefeed & ((player state is playing) as text)
             end tell
             """)?.stringValue, !r.isEmpty else { continue }
         let a = r.components(separatedBy: "\n")
-        guard a.count == 5 else { continue }
-        live.player = name; live.title = a[0]; live.artist = a[1]
-        live.position = Double(a[2]) ?? 0
-        live.positionDate = Date()
-        live.duration = max((Double(a[3]) ?? 1) / (name == "Spotify" ? 1000 : 1), 1)
-        live.playing = a[4] == "true"
-        let key = a[0] + a[1]
-        guard key != trackKey else { return }
-        trackKey = key
-        live.cover = nil
-        if prefs.peek && live.playing { model.showPeek(a[1].isEmpty ? a[0] : a[0] + "  •  " + a[1]) }
-        if name == "Music" {
-            if let d = script("tell application \"Music\" to get raw data of artwork 1 of current track")?.data {
-                live.cover = NSImage(data: d)
-            }
-        } else if let u = script("tell application \"Spotify\" to get artwork url of current track")?.stringValue,
-                  let url = URL(string: u) {
-            URLSession.shared.dataTask(with: url) { d, _, _ in
-                DispatchQueue.main.async { if trackKey == key, let d = d { live.cover = NSImage(data: d) } }
-            }.resume()
+        if a.count == 6 { found.append((name, a)) }
+    }
+    for (id, name) in browsers where running.contains(id) {
+        if let a = youtubeInfo(name) { found.append((name, a)) }
+    }
+    // önce çalan; hiçbiri çalmıyorsa en son gösterilen
+    guard let pick = found.first(where: { $0.a[5] == "true" }) ?? found.first(where: { $0.name == live.player }) ?? found.first else {
+        live.title = nil; live.cover = nil; live.player = nil; live.playing = false; trackKey = ""; videoID = ""
+        return
+    }
+    let name = pick.name, a = pick.a
+    live.player = name; live.title = a[0]; live.artist = a[1]
+    live.position = Double(a[2]) ?? 0
+    live.positionDate = Date()
+    live.duration = max((Double(a[3]) ?? 1) / (name == "Spotify" ? 1000 : 1), 1)
+    live.playing = a[5] == "true"
+    videoID = isBrowser(name) ? a[4] : ""
+    let key = a[0] + a[1]
+    guard key != trackKey else { return }
+    trackKey = key
+    live.cover = nil
+    if prefs.peek && live.playing { model.showPeek(a[1].isEmpty ? a[0] : a[0] + "  •  " + a[1]) }
+    if name == "Music" {
+        if let d = script("tell application \"Music\" to get raw data of artwork 1 of current track")?.data {
+            live.cover = NSImage(data: d)
         }
         return
     }
-    live.title = nil; live.cover = nil; live.player = nil; live.playing = false; trackKey = ""
+    let art = isBrowser(name) ? "https://i.ytimg.com/vi/\(a[4])/mqdefault.jpg"
+        : script("tell application \"Spotify\" to get artwork url of current track")?.stringValue
+    if let u = art, let url = URL(string: u) {
+        URLSession.shared.dataTask(with: url) { d, _, _ in
+            DispatchQueue.main.async { if trackKey == key, let d = d { live.cover = NSImage(data: d) } }
+        }.resume()
+    }
 }
 
 func control(_ cmd: String, _ key: Int? = nil) {
     var done = false
-    if let p = live.player {
+    if let p = live.player, isBrowser(p) {
+        switch cmd {
+        case "playpause": youtubeDo(p, "v.paused?v.play():v.pause()")
+        case "next track": youtubeDo(p, "var b=document.querySelector('ytmusic-player-bar .next-button, .ytp-next-button');if(b)b.click()")
+        case "previous track": youtubeDo(p, "var b=document.querySelector('ytmusic-player-bar .previous-button');if(b){b.click()}else if(v.currentTime>3||!history.length){v.currentTime=0}else{var q=document.querySelector('.ytp-prev-button');if(q&&q.offsetParent){q.click()}else{v.currentTime=0}}")
+        default:
+            if let t = Int(cmd.replacingOccurrences(of: "set player position to ", with: "")) { youtubeDo(p, "v.currentTime=\(t)") }
+        }
+        done = true
+    } else if let p = live.player {
         // Spotify "önceki"de şarkıyı başa sarıyor; önce başa al ki gerçekten öncekine geçsin
         if p == "Spotify" && cmd == "previous track" { _ = script("tell application \"Spotify\" to set player position to 0") }
         done = script("tell application \"\(p)\" to \(cmd)") != nil
@@ -1243,7 +1358,7 @@ struct Cover: View {
     @ObservedObject var l = live
     var body: some View {
         Group {
-            if let c = l.cover { Image(nsImage: c).resizable() }
+            if let c = l.cover { Image(nsImage: c).resizable().scaledToFill() }
             else { Image(systemName: "music.note").foregroundColor(.gray) }
         }
     }
@@ -1498,7 +1613,7 @@ struct Island: View {
         VStack(spacing: peeking ? 2 : 8) {
             HStack {
                 if !open && active {
-                    if l.playing { Cover().frame(width: 22, height: 22).cornerRadius(5) }
+                    if l.playing { Cover().frame(width: 22, height: 22).clipShape(RoundedRectangle(cornerRadius: 5)) }
                     Spacer()
                     if let e = l.timerEnd { left(e).font(.system(size: 11)).frame(width: 40) }
                     else { Wave(color: l.tint).frame(width: 22, height: 14) }
@@ -1601,7 +1716,7 @@ Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
     // izin sonradan verilirse yeniden başlatmaya gerek kalmasın
     if tapPort == nil && AXIsProcessTrusted() { startClicks() }
 }.tolerance = 0.2
-Timer.scheduledTimer(withTimeInterval: 6, repeats: true) { _ in updateSong() }.tolerance = 1
+Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in updateSong() }.tolerance = 0.5
 // şarkı değişimini yoklamak yerine uygulamadan haber al
 for n in ["com.spotify.client.PlaybackStateChanged", "com.apple.Music.playerInfo"] {
     DistributedNotificationCenter.default().addObserver(forName: Notification.Name(n), object: nil, queue: .main) { _ in updateSong() }
